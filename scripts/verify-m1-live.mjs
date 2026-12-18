@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createServer } from 'vite';
 
 function utf8Hex(str) {
   return Buffer.from(str, 'utf8').toString('hex');
@@ -13,18 +14,6 @@ function writeProposalSeed(dataDir, caseName, branchName, payload) {
   fs.mkdirSync(propDir, { recursive: true });
   const target = path.join(propDir, `${utf8Hex(branchName)}.json`);
   fs.writeFileSync(target, JSON.stringify(payload, null, 2), 'utf8');
-}
-
-async function apiJson(baseUrl, reqPath, init = {}) {
-  const res = await fetch(`${baseUrl}${reqPath}`, init);
-  const text = await res.text();
-  let json = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    json = null;
-  }
-  return { status: res.status, headers: res.headers, json, raw: text };
 }
 
 function startClinicalOsServer(dataDir, sourceDir) {
@@ -79,6 +68,38 @@ function startClinicalOsServer(dataDir, sourceDir) {
   });
 }
 
+async function expectApiError(fn, expectedStatus, expectedCode, label) {
+  try {
+    await fn();
+  } catch (err) {
+    assert.equal(err?.name, 'ApiError', `${label}: expected ApiError, got ${err?.name}`);
+    assert.equal(err.status, expectedStatus, `${label}: unexpected HTTP status`);
+    if (expectedCode) {
+      assert.equal(err.code, expectedCode, `${label}: unexpected error code`);
+    }
+    return err;
+  }
+  assert.fail(`${label}: expected ApiError(${expectedStatus}, ${expectedCode ?? 'any'}) but request succeeded`);
+}
+
+async function loadFrontendModules(viteServer) {
+  const [client, sources, cases, chat, sessions, attachments, reducer, gate, stateTypes, usage] =
+    await Promise.all([
+      viteServer.ssrLoadModule('/src/transport/client.ts'),
+      viteServer.ssrLoadModule('/src/transport/sources.ts'),
+      viteServer.ssrLoadModule('/src/transport/cases.ts'),
+      viteServer.ssrLoadModule('/src/transport/chat.ts'),
+      viteServer.ssrLoadModule('/src/transport/sessions.ts'),
+      viteServer.ssrLoadModule('/src/transport/attachments.ts'),
+      viteServer.ssrLoadModule('/src/state/reducer.ts'),
+      viteServer.ssrLoadModule('/src/state/gate.ts'),
+      viteServer.ssrLoadModule('/src/state/types.ts'),
+      viteServer.ssrLoadModule('/src/state/usage.ts'),
+    ]);
+
+  return { client, sources, cases, chat, sessions, attachments, reducer, gate, stateTypes, usage };
+}
+
 async function run() {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'clinical-os-m1-live-'));
   const dataDir = path.join(tmpRoot, 'data');
@@ -100,51 +121,64 @@ async function run() {
 
   const summary = [];
   let child = null;
+  let viteServer = null;
 
   try {
     const started = await startClinicalOsServer(dataDir, sourceDir);
     child = started.child;
     const baseUrl = started.baseUrl;
 
-    // 0. Health check
-    const health = await apiJson(baseUrl, '/api/health');
-    assert.equal(health.status, 200);
-    assert.equal(health.json?.ok, true);
-    assert.equal(health.json?.provider, 'mock');
-    summary.push({ check: 'Health', status: 'PASS', detail: `${health.json.provider}/${health.json.model}` });
-
-    // Create case
-    const caseRes = await apiJson(baseUrl, '/api/cases', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'M1 Live Acceptance' }),
+    viteServer = await createServer({
+      server: { middlewareMode: true },
+      appType: 'custom',
+      logLevel: 'error',
     });
-    assert.equal(caseRes.status, 201);
-    const caseId = caseRes.json.case.case_id;
-    const caseName = caseRes.json.case.name;
 
-    // 1. PASS branch -> preview + merge 200 without ack
+    const { client, sources, cases, chat, sessions, attachments, reducer, gate, stateTypes, usage } =
+      await loadFrontendModules(viteServer);
+
+    // 0. Health / Workspace / Provider / Sources via real transport modules
+    const health = await client.checkHealth(baseUrl);
+    assert.equal(health.ok, true);
+    assert.equal(health.provider, 'mock');
+
+    const workspace = await sources.getWorkspaceStatus(baseUrl);
+    assert.equal(workspace.ok, true);
+    assert.equal(workspace.provider, 'mock');
+    assert.ok(Array.isArray(workspace.plugins));
+
+    const providerCfg = await sources.getProviderConfig(baseUrl);
+    assert.equal(providerCfg.provider, 'mock');
+    assert.ok(Array.isArray(providerCfg.input_modalities));
+
+    const sourcesRes = await sources.listSources(baseUrl);
+    assert.equal(sourcesRes.ok, true);
+    assert.ok(sourcesRes.files.some((f) => f.rel_path === 'hypertension-guideline.md'));
+
+    summary.push({
+      check: 'Health/Workspace/Sources',
+      status: 'PASS',
+      detail: `${health.provider}/${health.model} via src/transport/*`,
+    });
+
+    // Create case via real transport
+    const createdCase = await cases.createCase('M1 Live Acceptance', baseUrl);
+    const caseId = createdCase.case_id;
+    const caseName = createdCase.name;
+
+    let appState = reducer.createInitialAppState();
+
+    // 1. PASS branch -> real preview -> deriveGateState + extractAckBinding -> merge 200 -> reducer receipt
     const passBranch = 'work/pass-case';
-    await apiJson(baseUrl, `/api/cases/${caseId}/branches`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: passBranch }),
-    });
-    const passWrite = await apiJson(
+    await cases.createBranch(caseId, passBranch, baseUrl);
+    const passWrite = await cases.writeBranchFile(
+      caseId,
+      passBranch,
+      { path: 'visit-pass.md', content: '一般高血压患者降压目标为 < 140/90 mmHg。\n' },
       baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(passBranch)}/files`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          path: 'visit-pass.md',
-          content: '一般高血压患者降压目标为 < 140/90 mmHg。\n',
-        }),
-      },
     );
-    assert.equal(passWrite.status, 200);
     writeProposalSeed(dataDir, caseName, passBranch, {
-      declared_at_head: passWrite.json.new_head_oid,
+      declared_at_head: passWrite.new_head_oid,
       kind: 'visit',
       occurred_at: '2026-12-18T10:00:00Z',
       summary: 'PASS 引文核验病程',
@@ -159,61 +193,74 @@ async function run() {
       updated_at: '2026-12-18T10:00:00Z',
     });
 
-    const passPreview = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(passBranch)}/preview`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ run_verification: true }),
-      },
-    );
-    assert.equal(passPreview.status, 200);
-    assert.equal(passPreview.json.report.overall_status, 'PASS');
-    assert.ok(passPreview.json.report.pass_count > 0);
-    assert.ok(passPreview.json.report.results[0].context_excerpt.includes('> '));
-    assert.ok(passPreview.json.preview.branch_head);
-    assert.ok(passPreview.json.preview.main_head);
-    assert.ok(passPreview.json.report.report_sha256);
+    const passPreview = await cases.previewBranch(caseId, passBranch, true, baseUrl);
+    const passReport = passPreview.report ?? passPreview.preview.verify_report;
+    const passGate = gate.deriveGateState(passReport);
+    assert.equal(passGate.state, 'PASS');
+    assert.equal(passGate.canMerge, true);
+    assert.equal(passGate.requiresAck, false);
+    assert.ok(passReport.results[0].context_excerpt.includes('> '));
 
-    const passMerge = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(passBranch)}/merge`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expected_branch_head: passPreview.json.preview.branch_head,
-          expected_main_head: passPreview.json.preview.main_head,
-          kind: 'visit',
-          occurred_at: '2026-12-18T10:00:00Z',
-          subject: 'PASS 引文核验病程',
-          delete_branch: true,
-        }),
-      },
-    );
-    assert.equal(passMerge.status, 200);
-    assert.equal(passMerge.json.outcome.branch_deleted, true);
-    summary.push({ check: 'PASS (green)', status: 'PASS', detail: 'context_excerpt > anchor + 200 merge' });
+    const passBinding = gate.extractAckBinding(passPreview);
+    assert.ok(passBinding);
+    assert.equal(passBinding.branchHead, passPreview.preview.branch_head);
+    assert.equal(passBinding.mainHead, passPreview.preview.main_head);
+    assert.equal(passBinding.reportSha256, passReport.report_sha256);
 
-    // 2. FAIL branch -> merge even with acknowledge_unverified: true returns 422
-    const failBranch = 'work/fail-case';
-    await apiJson(baseUrl, `/api/cases/${caseId}/branches`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: failBranch }),
+    const passKey = stateTypes.makeCaseThreadKey(caseId, passBranch, null);
+    appState = reducer.appReducer(appState, {
+      type: 'SET_PREVIEW',
+      threadKey: passKey,
+      preview: passPreview,
     });
-    const failWrite = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(failBranch)}/files`,
+    assert.equal(appState.threads[passKey]?.preview?.preview.branch_head, passPreview.preview.branch_head);
+    assert.equal(
+      gate.extractAckBinding(appState.threads[passKey]?.preview)?.reportSha256,
+      passReport.report_sha256,
+    );
+
+    const passMerge = await cases.mergeBranch(
+      caseId,
+      passBranch,
       {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: 'visit-fail.md', content: '错误引用 < 120/70 mmHg\n' }),
+        expected_branch_head: passPreview.preview.branch_head,
+        expected_main_head: passPreview.preview.main_head,
+        kind: 'visit',
+        occurred_at: '2026-12-18T10:00:00Z',
+        subject: 'PASS 引文核验病程',
+        delete_branch: true,
       },
+      baseUrl,
+    );
+    assert.equal(passMerge.outcome.branch_deleted, true);
+
+    appState = reducer.appReducer(appState, {
+      type: 'RECORD_MERGE_SUCCESS',
+      threadKey: passKey,
+      receiptId: 'rcpt-pass',
+      subject: 'PASS 引文核验病程',
+      clinicalKind: 'visit',
+      occurredAt: '2026-12-18T10:00:00Z',
+      mergeCommitOid: passMerge.outcome.merge_commit_oid,
+      mergedBranchOid: passMerge.outcome.merged_branch_oid,
+      previousMainOid: passMerge.outcome.previous_main_oid,
+      reportSha256: passMerge.outcome.report.report_sha256,
+      branchName: passBranch,
+    });
+    assert.ok(appState.threads[passKey]?.messages.some((m) => m.kind === 'system_receipt'));
+    summary.push({ check: 'PASS (green)', status: 'PASS', detail: 'gate=PASS + context_excerpt + 200 merge + receipt' });
+
+    // 2. FAIL branch -> deriveGateState=FAIL -> ApiError(422) even with acknowledge_unverified=true
+    const failBranch = 'work/fail-case';
+    await cases.createBranch(caseId, failBranch, baseUrl);
+    const failWrite = await cases.writeBranchFile(
+      caseId,
+      failBranch,
+      { path: 'visit-fail.md', content: '错误引用 < 120/70 mmHg\n' },
+      baseUrl,
     );
     writeProposalSeed(dataDir, caseName, failBranch, {
-      declared_at_head: failWrite.json.new_head_oid,
+      declared_at_head: failWrite.new_head_oid,
       kind: 'visit',
       occurred_at: '2026-12-18T10:05:00Z',
       summary: 'FAIL 阻断测试',
@@ -228,56 +275,43 @@ async function run() {
       updated_at: '2026-12-18T10:05:00Z',
     });
 
-    const failPreview = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(failBranch)}/preview`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ run_verification: true }),
-      },
-    );
-    assert.equal(failPreview.json.report.overall_status, 'FAIL');
-    assert.ok(failPreview.json.report.fail_count > 0);
+    const failPreview = await cases.previewBranch(caseId, failBranch, true, baseUrl);
+    const failGate = gate.deriveGateState(failPreview.report ?? failPreview.preview.verify_report);
+    assert.equal(failGate.state, 'FAIL');
+    assert.equal(failGate.canMerge, false);
 
-    const failMerge = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(failBranch)}/merge`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expected_branch_head: failPreview.json.preview.branch_head,
-          expected_main_head: failPreview.json.preview.main_head,
-          kind: 'visit',
-          occurred_at: '2026-12-18T10:05:00Z',
-          subject: 'FAIL 阻断测试',
-          acknowledge_unverified: true,
-        }),
-      },
+    await expectApiError(
+      () =>
+        cases.mergeBranch(
+          caseId,
+          failBranch,
+          {
+            expected_branch_head: failPreview.preview.branch_head,
+            expected_main_head: failPreview.preview.main_head,
+            kind: 'visit',
+            occurred_at: '2026-12-18T10:05:00Z',
+            subject: 'FAIL 阻断测试',
+            acknowledge_unverified: true,
+          },
+          baseUrl,
+        ),
+      422,
+      'verification_failed_blocked',
+      'FAIL branch merge',
     );
-    assert.equal(failMerge.status, 422);
-    assert.equal(failMerge.json.code, 'verification_failed_blocked');
-    summary.push({ check: 'FAIL (red)', status: 'PASS', detail: '422 verification_failed_blocked even with ack=true' });
+    summary.push({ check: 'FAIL (red)', status: 'PASS', detail: 'gate=FAIL + ApiError 422 even with ack=true' });
 
-    // 3. UNVERIFIED branch -> 428 without ack -> 200 with ack
+    // 3. UNVERIFIED branch -> gate=UNVERIFIED -> 428 without ack -> 200 with ack + stale preview clearing
     const yellowBranch = 'work/yellow-case';
-    await apiJson(baseUrl, `/api/cases/${caseId}/branches`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: yellowBranch }),
-    });
-    const yellowWrite = await apiJson(
+    await cases.createBranch(caseId, yellowBranch, baseUrl);
+    const yellowWrite = await cases.writeBranchFile(
+      caseId,
+      yellowBranch,
+      { path: 'visit-yellow.md', content: '缺失真源引文记录\n' },
       baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(yellowBranch)}/files`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: 'visit-yellow.md', content: '缺失真源引文记录\n' }),
-      },
     );
     writeProposalSeed(dataDir, caseName, yellowBranch, {
-      declared_at_head: yellowWrite.json.new_head_oid,
+      declared_at_head: yellowWrite.new_head_oid,
       kind: 'visit',
       occurred_at: '2026-12-18T10:10:00Z',
       summary: 'UNVERIFIED 测试',
@@ -292,261 +326,273 @@ async function run() {
       updated_at: '2026-12-18T10:10:00Z',
     });
 
-    const yellowPreview = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(yellowBranch)}/preview`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ run_verification: true }),
-      },
-    );
-    assert.equal(yellowPreview.json.report.overall_status, 'UNVERIFIED');
-    assert.ok(yellowPreview.json.report.unverified_count > 0);
+    const yellowPreview = await cases.previewBranch(caseId, yellowBranch, true, baseUrl);
+    const yellowGate = gate.deriveGateState(yellowPreview.report ?? yellowPreview.preview.verify_report);
+    assert.equal(yellowGate.state, 'UNVERIFIED');
+    assert.equal(yellowGate.canMerge, false);
+    assert.equal(yellowGate.requiresAck, true);
 
-    const yellow428 = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(yellowBranch)}/merge`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expected_branch_head: yellowPreview.json.preview.branch_head,
-          expected_main_head: yellowPreview.json.preview.main_head,
-          kind: 'visit',
-          occurred_at: '2026-12-18T10:10:00Z',
-          subject: 'UNVERIFIED 测试',
-        }),
-      },
-    );
-    assert.equal(yellow428.status, 428);
-    assert.equal(yellow428.json.code, 'unverified_requires_ack');
-
-    const yellow200 = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(yellowBranch)}/merge`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expected_branch_head: yellowPreview.json.preview.branch_head,
-          expected_main_head: yellowPreview.json.preview.main_head,
-          kind: 'visit',
-          occurred_at: '2026-12-18T10:10:00Z',
-          subject: 'UNVERIFIED 测试',
-          acknowledge_unverified: true,
-          delete_branch: true,
-        }),
-      },
-    );
-    assert.equal(yellow200.status, 200);
-    summary.push({ check: 'UNVERIFIED (yellow)', status: 'PASS', detail: '428 without ack -> 200 with ack' });
-
-    // 4. PURE_CLINICAL (0/0/0) -> 200 without ack, then correction merge referencing corrects_commit
-    const pureBranch = 'work/pure-case';
-    await apiJson(baseUrl, `/api/cases/${caseId}/branches`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: pureBranch }),
+    const yellowKey = stateTypes.makeCaseThreadKey(caseId, yellowBranch, null);
+    appState = reducer.appReducer(appState, {
+      type: 'SET_PREVIEW',
+      threadKey: yellowKey,
+      preview: yellowPreview,
     });
-    await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(pureBranch)}/files`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: 'pure.md', content: '患者主诉偶发头晕，嘱复查。\n' }),
-      },
-    );
-    const purePreview = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(pureBranch)}/preview`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ run_verification: true }),
-      },
-    );
-    assert.equal(purePreview.json.report.overall_status, 'UNVERIFIED');
-    assert.equal(purePreview.json.report.pass_count, 0);
-    assert.equal(purePreview.json.report.unverified_count, 0);
-    assert.equal(purePreview.json.report.fail_count, 0);
-    assert.equal(purePreview.json.report.claims_stale, false);
+    appState = reducer.appReducer(appState, {
+      type: 'SET_ACK_BINDING',
+      threadKey: yellowKey,
+      acknowledged: true,
+    });
+    assert.ok(appState.threads[yellowKey]?.preview);
+    assert.ok(appState.threads[yellowKey]?.ackBinding);
 
-    const pureMerge = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(pureBranch)}/merge`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expected_branch_head: purePreview.json.preview.branch_head,
-          expected_main_head: purePreview.json.preview.main_head,
-          kind: 'visit',
-          occurred_at: '2026-12-18T10:15:00Z',
-          subject: '纯临床记录病程',
-          delete_branch: true,
-        }),
-      },
+    // Verify MARK_DRAFT_SAVED with a new HEAD clears stale preview & ackBinding immediately
+    appState = reducer.appReducer(appState, {
+      type: 'MARK_DRAFT_SAVED',
+      threadKey: yellowKey,
+      newHeadOid: `${yellowPreview.preview.branch_head}-stale-check`,
+    });
+    assert.equal(appState.threads[yellowKey]?.preview, null);
+    assert.equal(appState.threads[yellowKey]?.ackBinding, null);
+
+    await expectApiError(
+      () =>
+        cases.mergeBranch(
+          caseId,
+          yellowBranch,
+          {
+            expected_branch_head: yellowPreview.preview.branch_head,
+            expected_main_head: yellowPreview.preview.main_head,
+            kind: 'visit',
+            occurred_at: '2026-12-18T10:10:00Z',
+            subject: 'UNVERIFIED 测试',
+          },
+          baseUrl,
+        ),
+      428,
+      'unverified_requires_ack',
+      'UNVERIFIED merge without ack',
     );
-    assert.equal(pureMerge.status, 200);
-    const pureCommitOid = pureMerge.json.outcome.merge_commit_oid;
+
+    const yellow200 = await cases.mergeBranch(
+      caseId,
+      yellowBranch,
+      {
+        expected_branch_head: yellowPreview.preview.branch_head,
+        expected_main_head: yellowPreview.preview.main_head,
+        kind: 'visit',
+        occurred_at: '2026-12-18T10:10:00Z',
+        subject: 'UNVERIFIED 测试',
+        acknowledge_unverified: true,
+        delete_branch: true,
+      },
+      baseUrl,
+    );
+    assert.equal(yellow200.ok, true);
+    summary.push({
+      check: 'UNVERIFIED (yellow)',
+      status: 'PASS',
+      detail: 'gate=UNVERIFIED + stale preview clear + 428->200',
+    });
+
+    // 4. PURE_CLINICAL (0/0/0) -> gate=PURE_CLINICAL -> 200 -> correction merge -> case detail check
+    const pureBranch = 'work/pure-case';
+    await cases.createBranch(caseId, pureBranch, baseUrl);
+    await cases.writeBranchFile(
+      caseId,
+      pureBranch,
+      { path: 'pure.md', content: '患者主诉偶发头晕，嘱复查。\n' },
+      baseUrl,
+    );
+    const purePreview = await cases.previewBranch(caseId, pureBranch, true, baseUrl);
+    const pureGate = gate.deriveGateState(purePreview.report ?? purePreview.preview.verify_report);
+    assert.equal(pureGate.state, 'PURE_CLINICAL');
+    assert.equal(pureGate.canMerge, true);
+    assert.equal(pureGate.requiresAck, false);
+
+    const pureMerge = await cases.mergeBranch(
+      caseId,
+      pureBranch,
+      {
+        expected_branch_head: purePreview.preview.branch_head,
+        expected_main_head: purePreview.preview.main_head,
+        kind: 'visit',
+        occurred_at: '2026-12-18T10:15:00Z',
+        subject: '纯临床记录病程',
+        delete_branch: true,
+      },
+      baseUrl,
+    );
+    const pureCommitOid = pureMerge.outcome.merge_commit_oid;
 
     const corrBranch = 'work/corr-case';
-    await apiJson(baseUrl, `/api/cases/${caseId}/branches`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: corrBranch }),
-    });
-    await apiJson(
+    await cases.createBranch(caseId, corrBranch, baseUrl);
+    await cases.writeBranchFile(
+      caseId,
+      corrBranch,
+      { path: 'pure.md', content: '红字冲正：修正头晕起病时间为 3 天前。\n' },
       baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(corrBranch)}/files`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: 'pure.md', content: '红字冲正：修正头晕起病时间为 3 天前。\n' }),
-      },
     );
-    const corrPreview = await apiJson(
+    const corrPreview = await cases.previewBranch(caseId, corrBranch, true, baseUrl);
+    const corrMerge = await cases.mergeBranch(
+      caseId,
+      corrBranch,
+      {
+        expected_branch_head: corrPreview.preview.branch_head,
+        expected_main_head: corrPreview.preview.main_head,
+        kind: 'correction',
+        corrects_commit: pureCommitOid,
+        occurred_at: '2026-12-18T10:20:00Z',
+        subject: '冲正纯临床记录时间',
+        delete_branch: true,
+      },
       baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(corrBranch)}/preview`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ run_verification: true }),
-      },
     );
-    const corrMerge = await apiJson(
-      baseUrl,
-      `/api/cases/${caseId}/branches/${encodeURIComponent(corrBranch)}/merge`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expected_branch_head: corrPreview.json.preview.branch_head,
-          expected_main_head: corrPreview.json.preview.main_head,
-          kind: 'correction',
-          corrects_commit: pureCommitOid,
-          occurred_at: '2026-12-18T10:20:00Z',
-          subject: '冲正纯临床记录时间',
-          delete_branch: true,
-        }),
-      },
-    );
-    assert.equal(corrMerge.status, 200);
+    assert.equal(corrMerge.ok, true);
 
-    const caseDetail = await apiJson(baseUrl, `/api/cases/${caseId}`);
-    assert.equal(caseDetail.status, 200);
-    const corrHistory = caseDetail.json.case.main_history.find(
-      (h) => h.commit_oid === corrMerge.json.outcome.merge_commit_oid,
+    const caseDetail = await cases.getCase(caseId, baseUrl);
+    const corrHistory = caseDetail.main_history.find(
+      (h) => h.commit_oid === corrMerge.outcome.merge_commit_oid,
     );
     assert.equal(corrHistory?.trailers?.corrects_commit, pureCommitOid);
-    summary.push({ check: 'PURE_CLINICAL + correction', status: 'PASS', detail: '0/0/0 merge 200 + corrects_commit trailer verified' });
+    assert.ok(
+      ['unchecked', 'monotonic', 'external_rewrite_detected'].includes(caseDetail.main_monotonicity.status),
+      `Unexpected main_monotonicity.status: ${caseDetail.main_monotonicity.status}`,
+    );
+    assert.ok(Array.isArray(caseDetail.stale_locks));
+    summary.push({
+      check: 'PURE_CLINICAL + correction',
+      status: 'PASS',
+      detail: `gate=PURE_CLINICAL + corrects_commit + monotonicity=${caseDetail.main_monotonicity.status}`,
+    });
 
-    // 5. SSE chat + Probe D scoped session restore + compact + attachments + folder 3-step
+    // 5. Real streamChat SSE -> appReducer + usage.ts + scoped restore + compact + attachments
     const chatBranch = 'work/chat-1';
-    await apiJson(baseUrl, `/api/cases/${caseId}/branches`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: chatBranch }),
+    await cases.createBranch(caseId, chatBranch, baseUrl);
+    const chatKey = stateTypes.makeCaseThreadKey(caseId, chatBranch, null);
+    const turnId = 'live-turn-1';
+    appState = reducer.appReducer(appState, {
+      type: 'START_TURN',
+      threadKey: chatKey,
+      turnId,
+      userMessageId: 'live-user-1',
+      content: '请整理本次随访要点',
+      baselineBranchHead: null,
+      startedAt: Date.now(),
     });
-    const chatRes = await fetch(`${baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ message: '请整理本次随访要点', case_id: caseId, branch: chatBranch }),
-    });
-    assert.equal(chatRes.status, 200);
-    const sid = chatRes.headers.get('x-clinical-session-id');
-    assert.ok(sid);
-    const sseText = await chatRes.text();
-    assert.ok(sseText.includes('"type":"done"'));
 
-    const scopedList = await apiJson(
+    const receivedEventTypes = [];
+    const { sessionId: sid } = await chat.streamChat(
+      { message: '请整理本次随访要点', case_id: caseId, branch: chatBranch },
+      {
+        onSessionId: (id) => {
+          appState = reducer.appReducer(appState, {
+            type: 'SET_THREAD_SESSION_ID',
+            threadKey: chatKey,
+            sessionId: id,
+          });
+        },
+        onEvent: (event) => {
+          receivedEventTypes.push(event.type);
+          appState = reducer.appReducer(appState, {
+            type: 'STREAM_EVENT',
+            threadKey: chatKey,
+            turnId,
+            event,
+          });
+        },
+        onParseError: (raw, err) => {
+          throw new Error(`SSE parse error on real backend payload: ${raw} (${String(err)})`);
+        },
+      },
+      undefined,
       baseUrl,
-      `/api/sessions?case_id=${encodeURIComponent(caseId)}&branch=${encodeURIComponent(chatBranch)}`,
     );
-    assert.ok(scopedList.json.sessions.includes(sid));
 
-    const scopedGet = await apiJson(
-      baseUrl,
-      `/api/sessions/${encodeURIComponent(sid)}?case_id=${encodeURIComponent(caseId)}&branch=${encodeURIComponent(chatBranch)}`,
+    assert.ok(sid, 'Expected x-clinical-session-id header from real /api/chat');
+    assert.ok(receivedEventTypes.includes('done'), `Expected done event, got: ${receivedEventTypes.join(', ')}`);
+
+    const streamedThread = appState.threads[chatKey];
+    const assistantMsg = streamedThread?.messages.find((m) => m.kind === 'assistant');
+    assert.ok(assistantMsg && assistantMsg.kind === 'assistant');
+    assert.equal(assistantMsg.status, 'done');
+    assert.ok(
+      assistantMsg.steps.every((s) => typeof s.toolName === 'string' && s.toolName.length > 0),
+      'Detected ghost tool step with empty/undefined toolName from real SSE stream',
     );
-    assert.ok(scopedGet.json.records.some((r) => r.type === 'user_msg'));
-    assert.ok(scopedGet.json.records.some((r) => r.type === 'assistant_turn'));
+    if (streamedThread.usage) {
+      const effectiveCtx = usage.computeEffectiveContextTokens(streamedThread.usage, health.provider);
+      const hitPct = usage.computeCacheHitPercent(streamedThread.usage, health.provider);
+      assert.ok(effectiveCtx === null || (Number.isFinite(effectiveCtx) && effectiveCtx >= 0));
+      assert.ok(hitPct === null || (Number.isFinite(hitPct) && hitPct >= 0 && hitPct <= 100));
+    }
 
-    const scopedRestore = await apiJson(
-      baseUrl,
-      `/api/sessions/${encodeURIComponent(sid)}/restore?case_id=${encodeURIComponent(caseId)}&branch=${encodeURIComponent(chatBranch)}`,
-      { method: 'POST' },
-    );
-    assert.equal(scopedRestore.status, 200);
-    assert.ok(scopedRestore.json.records.length >= 2);
+    const scopedList = await sessions.listSessions({ case_id: caseId, branch: chatBranch }, baseUrl);
+    assert.ok(scopedList.includes(sid));
 
-    const compactRes = await apiJson(baseUrl, '/api/sessions/compact', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ case_id: caseId, branch: chatBranch, session_id: sid }),
+    const scopedGet = await sessions.getSession(sid, { case_id: caseId, branch: chatBranch }, baseUrl);
+    assert.ok(scopedGet.records.some((r) => r.type === 'user_msg'));
+    assert.ok(scopedGet.records.some((r) => r.type === 'assistant_turn'));
+
+    const scopedRestore = await sessions.restoreSession(sid, { case_id: caseId, branch: chatBranch }, baseUrl);
+    assert.ok(scopedRestore.records.length >= 2);
+
+    const restoredKey = stateTypes.makeCaseThreadKey(caseId, chatBranch, sid);
+    appState = reducer.appReducer(appState, {
+      type: 'HYDRATE_RESTORED_SESSION',
+      threadKey: restoredKey,
+      sessionId: sid,
+      records: scopedRestore.records,
     });
-    assert.equal(compactRes.status, 200);
-    assert.equal(compactRes.json.ok, true);
+    const restoredMessages = appState.threads[restoredKey]?.messages ?? [];
+    assert.ok(restoredMessages.some((m) => m.kind === 'user'));
+    assert.ok(restoredMessages.some((m) => m.kind === 'assistant'));
 
-    const tinyPng = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-    const attUpload = await apiJson(baseUrl, '/api/attachments?filename=xray.png', {
-      method: 'POST',
-      headers: { 'Content-Type': 'image/png' },
-      body: tinyPng,
-    });
-    assert.equal(attUpload.status, 200);
-    assert.equal(attUpload.json.filename, 'xray.png');
-    assert.equal(attUpload.json.kind, 'image');
+    const compactRes = await sessions.compactSession(
+      { case_id: caseId, branch: chatBranch, session_id: sid },
+      baseUrl,
+    );
+    assert.equal(compactRes.ok, true);
+    assert.equal(typeof compactRes.compacted, 'boolean');
 
-    const attRead = await fetch(`${baseUrl}/api/attachments/${encodeURIComponent(attUpload.json.id)}`);
+    // Attachments & 3-step folder upload via real transport
+    const tinyPng = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const attUpload = await attachments.uploadAttachment(tinyPng, 'xray.png', 'image/png', baseUrl);
+    assert.equal(attUpload.filename, 'xray.png');
+    assert.equal(attUpload.kind, 'image');
+
+    const attRead = await fetch(attachments.getAttachmentUrl(attUpload.id, baseUrl));
     assert.equal(attRead.status, 200);
     assert.equal(attRead.headers.get('content-type'), 'image/png');
-    const readBuf = Buffer.from(await attRead.arrayBuffer());
-    assert.equal(Buffer.compare(readBuf, tinyPng), 0);
+    const readBuf = new Uint8Array(await attRead.arrayBuffer());
+    assert.equal(Buffer.compare(Buffer.from(readBuf), Buffer.from(tinyPng)), 0);
 
-    const folderCreate = await apiJson(baseUrl, '/api/attachments/folders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'labs' }),
-    });
-    assert.equal(folderCreate.status, 200);
-    const folderId = folderCreate.json.id;
-
-    const folderFile = await apiJson(
+    const folderCreate = await attachments.createAttachmentFolder('labs', baseUrl);
+    const folderFile = await attachments.uploadFolderFile(
+      folderCreate.id,
+      'sub/lab.txt',
+      new TextEncoder().encode('WBC 6.4'),
+      'text/plain',
       baseUrl,
-      `/api/attachments/folders/${encodeURIComponent(folderId)}/files?rel_path=${encodeURIComponent('sub/lab.txt')}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: 'WBC 6.4',
-      },
     );
-    assert.equal(folderFile.status, 200);
-    assert.equal(folderFile.json.rel_path, 'sub/lab.txt');
+    assert.equal(folderFile.rel_path, 'sub/lab.txt');
 
-    const folderFinal = await apiJson(
-      baseUrl,
-      `/api/attachments/folders/${encodeURIComponent(folderId)}/finalize`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      },
-    );
-    assert.equal(folderFinal.status, 200);
-    assert.equal(folderFinal.json.kind, 'folder');
-    assert.equal(folderFinal.json.file_count, 1);
+    const folderFinal = await attachments.finalizeAttachmentFolder(folderCreate.id, baseUrl);
+    assert.equal(folderFinal.kind, 'folder');
+    assert.equal(folderFinal.file_count, 1);
+
     summary.push({
-      check: 'Chat/Session/Attachments',
+      check: 'SSE/Reducer/Restore/Compact/Attachments',
       status: 'PASS',
-      detail: 'SSE + scoped restore + compact + ?filename= + folder 3-step',
+      detail: `events=[${[...new Set(receivedEventTypes)].join(',')}] compacted=${compactRes.compacted}`,
     });
 
-    console.log('\nClinical-OS Studio M1 Live Acceptance Summary:');
+    console.log('\nClinical-OS Studio M1 Live Acceptance Summary (Real Frontend Transport + State):');
     console.table(summary);
   } finally {
+    if (viteServer) {
+      await viteServer.close();
+    }
     if (child && !child.killed) {
       child.kill();
     }
