@@ -1,13 +1,15 @@
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, Paperclip } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { formatBranchHumanLabel } from '../../state/branching';
 import type { ThreadMessage } from '../../state/types';
+import { getAttachmentUrl } from '../../transport/attachments';
 import { AssistantMessage } from './AssistantMessage';
 import { SystemReceiptMessage } from './SystemReceiptMessage';
 
 export interface ChatStreamProps {
   threadKey: string;
   messages: ThreadMessage[];
+  baseUrl?: string;
   modelName?: string | null;
   caseName?: string | null;
   activeBranch?: string | null;
@@ -19,9 +21,15 @@ export interface ChatStreamProps {
 
 const NEAR_BOTTOM_THRESHOLD_PX = 64;
 
+function isImageAttachmentName(filename?: string): boolean {
+  if (!filename) return false;
+  return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(filename);
+}
+
 export function ChatStream({
   threadKey,
   messages,
+  baseUrl,
   modelName,
   caseName,
   activeBranch,
@@ -123,7 +131,7 @@ export function ChatStream({
                   return (
                     <div key={msg.id} className="flex justify-end">
                       <div
-                        className="max-w-[85%] whitespace-pre-wrap px-4 py-2.5 text-sm leading-relaxed"
+                        className="max-w-[85%] space-y-2 px-4 py-2.5 text-sm leading-relaxed"
                         style={{
                           backgroundColor: 'var(--bg-elevated)',
                           border: '1px solid var(--border-subtle)',
@@ -131,7 +139,47 @@ export function ChatStream({
                           color: 'var(--ink-primary)',
                         }}
                       >
-                        {msg.content}
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {msg.attachments.map((att) => {
+                              const label = att.filename || att.id;
+                              const isImg = isImageAttachmentName(att.filename);
+                              return (
+                                <div
+                                  key={att.id}
+                                  className="inline-flex items-center gap-1.5 px-2 py-1 text-xs"
+                                  style={{
+                                    backgroundColor: 'var(--bg-surface)',
+                                    border: '1px solid var(--border-hairline)',
+                                    borderRadius: 'var(--radius-sm)',
+                                    color: 'var(--ink-secondary)',
+                                  }}
+                                >
+                                  {isImg ? (
+                                    <img
+                                      src={getAttachmentUrl(att.id, baseUrl)}
+                                      alt={label}
+                                      className="h-5 w-5 shrink-0 rounded object-cover"
+                                    />
+                                  ) : (
+                                    <Paperclip className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span className="max-w-[160px] truncate">{label}</span>
+                                  <span
+                                    className="rounded px-1 py-0.5 text-[10px]"
+                                    style={{
+                                      backgroundColor: 'var(--color-pure-bg)',
+                                      color: 'var(--color-pure)',
+                                    }}
+                                  >
+                                    仅作观察参考 · 非绿灯
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <div className="whitespace-pre-wrap">{msg.content}</div>
                       </div>
                     </div>
                   );

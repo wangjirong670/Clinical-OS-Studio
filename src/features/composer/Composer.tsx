@@ -1,8 +1,19 @@
-import { ArrowUp, RotateCcw, Square } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { ArrowUp, FolderUp, Paperclip, Plus, RotateCcw, Square } from 'lucide-react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
 import { ContextRing } from '../../components/ContextRing';
 import type { BranchInfo } from '../../transport/types';
+import { AttachmentStrip } from './AttachmentStrip';
 import { CompletionPopover } from './CompletionPopover';
+import { makeClipboardImageFilename, useAttachmentManager } from './useAttachmentManager';
 import {
   MAX_COMPLETION_ITEMS,
   useCompletionCatalog,
@@ -33,6 +44,16 @@ interface ActiveTrigger {
   query: string;
   startIndex: number;
   endIndex: number;
+}
+
+interface WebkitEntryLike {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  file?: (cb: (file: File) => void, errCb?: (err: unknown) => void) => void;
+  createReader?: () => {
+    readEntries: (cb: (entries: WebkitEntryLike[]) => void, errCb?: (err: unknown) => void) => void;
+  };
 }
 
 const MAX_TEXTAREA_HEIGHT_PX = 180;
@@ -66,6 +87,51 @@ function detectCompletionTrigger(text: string, cursorPos: number): ActiveTrigger
   return null;
 }
 
+function readFileEntry(entry: WebkitEntryLike): Promise<File> {
+  return new Promise((resolve, reject) => {
+    if (!entry.file) {
+      reject(new Error('Entry does not support file()'));
+      return;
+    }
+    entry.file(resolve, reject);
+  });
+}
+
+async function readDirectoryFilesRecursive(
+  dirEntry: WebkitEntryLike,
+  prefix = '',
+): Promise<Array<{ relPath: string; file: Blob; contentType?: string }>> {
+  if (!dirEntry.createReader) return [];
+  const reader = dirEntry.createReader();
+  const collected: Array<{ relPath: string; file: Blob; contentType?: string }> = [];
+
+  const readBatch = (): Promise<WebkitEntryLike[]> =>
+    new Promise((resolve, reject) => {
+      reader.readEntries(resolve, reject);
+    });
+
+  while (true) {
+    const batch = await readBatch();
+    if (batch.length === 0) break;
+    for (const child of batch) {
+      const childRel = prefix ? `${prefix}/${child.name}` : child.name;
+      if (child.isFile) {
+        const file = await readFileEntry(child);
+        collected.push({
+          relPath: childRel,
+          file,
+          contentType: file.type || undefined,
+        });
+      } else if (child.isDirectory) {
+        const nested = await readDirectoryFilesRecursive(child, childRel);
+        collected.push(...nested);
+      }
+    }
+  }
+
+  return collected;
+}
+
 export function Composer({
   baseUrl,
   activeCaseId,
@@ -85,6 +151,8 @@ export function Composer({
     onSessionRegistered,
   });
 
+  const attachments = useAttachmentManager(baseUrl);
+
   const catalog = useCompletionCatalog({
     baseUrl,
     activeCaseId,
@@ -93,11 +161,17 @@ export function Composer({
   });
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
+  const dragDepthRef = useRef(0);
 
   const [cursorPos, setCursorPos] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -106,6 +180,26 @@ export function Composer({
     const nextHeight = Math.min(MAX_TEXTAREA_HEIGHT_PX, Math.max(24, el.scrollHeight));
     el.style.height = `${nextHeight}px`;
   }, [composer.draft]);
+
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setAttachMenuOpen(false);
+      }
+    };
+    const handleKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAttachMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [attachMenuOpen]);
 
   const effectiveCursor = Math.min(cursorPos, composer.draft.length);
   const trigger = useMemo(
@@ -254,27 +348,173 @@ export function Composer({
     }
   };
 
+  const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    for (const file of files) {
+      attachments.enqueueSingleFile(file, file.name);
+    }
+    e.target.value = '';
+  };
+
+  const handleFolderInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length === 0) {
+      e.target.value = '';
+      return;
+    }
+
+    const firstRel = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+    const folderName = firstRel.includes('/') ? firstRel.split('/')[0]! : 'folder';
+    const mapped = files.map((file) => {
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+      const trimmedRel =
+        rel.startsWith(`${folderName}/`) ? rel.slice(folderName.length + 1) : rel;
+      return {
+        relPath: trimmedRel || file.name,
+        file,
+        contentType: file.type || undefined,
+      };
+    });
+
+    attachments.enqueueFolderFiles(folderName, mapped);
+    e.target.value = '';
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (disabledReadOnly) return;
+
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
+
+    const pastedFiles: Array<{ file: Blob; name: string }> = [];
+    if (clipboard.items && clipboard.items.length > 0) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f) {
+            const name =
+              typeof f.name === 'string' && f.name.trim().length > 0
+                ? f.name
+                : makeClipboardImageFilename(f.type);
+            pastedFiles.push({ file: f, name });
+          }
+        }
+      }
+    } else if (clipboard.files && clipboard.files.length > 0) {
+      for (const f of Array.from(clipboard.files)) {
+        const name =
+          typeof f.name === 'string' && f.name.trim().length > 0
+            ? f.name
+            : makeClipboardImageFilename(f.type);
+        pastedFiles.push({ file: f, name });
+      }
+    }
+
+    // CRITICAL: NEVER preventDefault on plain-text paste when no files/images exist
+    if (pastedFiles.length === 0) {
+      return;
+    }
+
+    e.preventDefault();
+    for (const item of pastedFiles) {
+      attachments.enqueueSingleFile(item.file, item.name);
+    }
+  };
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (disabledReadOnly) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDraggingOver(true);
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (disabledReadOnly) return;
+    e.preventDefault();
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (disabledReadOnly) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingOver(false);
+    }
+  };
+
+  const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
+    if (disabledReadOnly) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDraggingOver(false);
+
+    const items = e.dataTransfer?.items ? Array.from(e.dataTransfer.items) : [];
+    const entries: WebkitEntryLike[] = [];
+    for (const item of items) {
+      const getEntry = (item as DataTransferItem & { webkitGetAsEntry?: () => WebkitEntryLike | null })
+        .webkitGetAsEntry;
+      if (typeof getEntry === 'function') {
+        const entry = getEntry.call(item);
+        if (entry) entries.push(entry);
+      }
+    }
+
+    if (entries.length > 0) {
+      for (const entry of entries) {
+        if (entry.isDirectory) {
+          const folderFiles = await readDirectoryFilesRecursive(entry);
+          attachments.enqueueFolderFiles(entry.name, folderFiles);
+        } else if (entry.isFile) {
+          const file = await readFileEntry(entry);
+          attachments.enqueueSingleFile(file, file.name);
+        }
+      }
+      return;
+    }
+
+    const fallbackFiles = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+    for (const file of fallbackFiles) {
+      attachments.enqueueSingleFile(file, file.name);
+    }
+  };
+
+  const attachmentBlockingReason = composer.hasUploadingAttachment
+    ? '有附件正在上传，请等待完成后发送'
+    : composer.hasErrorAttachment
+      ? '存在上传失败的附件，请重试或移除后再发送'
+      : null;
+
   const canSend =
     !disabledReadOnly &&
     !composer.isStreaming &&
     !composer.compacting &&
     !composer.resetting &&
-    composer.draft.trim().length > 0;
+    !composer.hasUploadingAttachment &&
+    !composer.hasErrorAttachment &&
+    (composer.draft.trim().length > 0 || composer.readyAttachmentCount > 0);
 
   return (
     <div className="mx-auto w-full max-w-[var(--reader-max-width)]">
-      {composer.actionError && (
+      {(composer.actionError || attachmentBlockingReason) && (
         <div
           role="alert"
           className="mb-2 px-3 py-1.5 text-xs"
           style={{
-            backgroundColor: 'var(--color-fail-bg)',
-            border: '1px solid var(--color-fail-border)',
+            backgroundColor: composer.actionError || composer.hasErrorAttachment
+              ? 'var(--color-fail-bg)'
+              : 'var(--color-unverified-bg)',
+            border: `1px solid ${
+              composer.actionError || composer.hasErrorAttachment
+                ? 'var(--color-fail-border)'
+                : 'var(--color-unverified-border)'
+            }`,
             borderRadius: 'var(--radius-sm)',
-            color: 'var(--color-fail)',
+            color: composer.actionError || composer.hasErrorAttachment
+              ? 'var(--color-fail)'
+              : 'var(--color-unverified)',
           }}
         >
-          {composer.actionError}
+          {composer.actionError ?? attachmentBlockingReason}
         </div>
       )}
 
@@ -291,14 +531,28 @@ export function Composer({
       )}
 
       <div
-        className="px-3.5 pb-2.5 pt-3"
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={(e) => void handleDrop(e)}
+        data-dragging={isDraggingOver ? 'true' : 'false'}
+        className="px-3.5 pb-2.5 pt-3 transition-colors"
         style={{
-          backgroundColor: 'var(--surface-composer)',
-          border: '1px solid var(--border-hairline)',
+          backgroundColor: isDraggingOver ? 'var(--bg-surface)' : 'var(--surface-composer)',
+          border: isDraggingOver
+            ? '1px dashed var(--ink-secondary)'
+            : '1px solid var(--border-hairline)',
           borderRadius: 'var(--radius-lg)',
           boxShadow: 'var(--shadow-composer)',
         }}
       >
+        <AttachmentStrip
+          baseUrl={baseUrl}
+          attachments={attachments.pendingAttachments}
+          onRetry={attachments.retryAttachment}
+          onRemove={attachments.removeAttachment}
+        />
+
         <textarea
           ref={textareaRef}
           rows={1}
@@ -315,6 +569,7 @@ export function Composer({
           }}
           onClick={syncCursorFromInput}
           onKeyUp={syncCursorFromInput}
+          onPaste={handlePaste}
           onCompositionStart={() => {
             isComposingRef.current = true;
           }}
@@ -326,7 +581,7 @@ export function Composer({
           placeholder={
             disabledReadOnly
               ? '只读模式：配置 API Key 后可发送消息'
-              : '输入临床问题或诊疗记录，@ 引用路径，/ 调用命令或技能'
+              : '输入临床问题或诊疗记录，@ 引用路径，/ 调用技能，可贴图或拖入文件'
           }
           className="w-full resize-none bg-transparent text-sm leading-relaxed outline-none disabled:cursor-not-allowed disabled:opacity-60"
           style={{
@@ -335,8 +590,99 @@ export function Composer({
           }}
         />
 
+        {/* Hidden native file & folder pickers */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          aria-label="上传文件或图片"
+          onChange={handleFileInputChange}
+          className="hidden"
+        />
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          aria-label="上传文件夹"
+          onChange={handleFolderInputChange}
+          className="hidden"
+          {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+        />
+
         <div className="mt-2 flex items-center justify-between gap-2 pt-1">
           <div className="flex min-w-0 items-center gap-1.5">
+            <div ref={plusMenuRef} className="relative">
+              <button
+                type="button"
+                disabled={disabledReadOnly}
+                onClick={() => setAttachMenuOpen((v) => !v)}
+                aria-label="添加观察附件"
+                aria-expanded={attachMenuOpen}
+                aria-haspopup="menu"
+                title="添加文件、图片或文件夹（仅作观察参考）"
+                className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                style={{ color: 'var(--ink-secondary)' }}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              {attachMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="选择观察附件类型"
+                  className="absolute bottom-full left-0 z-20 mb-2 w-48 p-1"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 'var(--radius-md)',
+                    boxShadow: 'var(--shadow-popover)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      color: 'var(--ink-primary)',
+                      borderRadius: 'var(--radius-sm)',
+                    }}
+                  >
+                    <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>选择文件或图片</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      folderInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      color: 'var(--ink-primary)',
+                      borderRadius: 'var(--radius-sm)',
+                    }}
+                  >
+                    <FolderUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>选择文件夹</span>
+                  </button>
+                  <p
+                    className="mt-1 px-2.5 py-1 text-[10px]"
+                    style={{
+                      color: 'var(--ink-muted)',
+                      borderTop: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    仅作观察参考 · 非绿灯
+                  </p>
+                </div>
+              )}
+            </div>
+
             {modelName && (
               <span
                 className="truncate px-1.5 text-xs"

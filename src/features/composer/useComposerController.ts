@@ -3,7 +3,7 @@ import { useActiveThread, useAppDispatch } from '../../state/store';
 import type { ThreadKey } from '../../state/types';
 import { resetSession, streamChat } from '../../transport/chat';
 import { compactSession } from '../../transport/sessions';
-import type { BranchInfo, StreamEvent } from '../../transport/types';
+import type { BranchInfo, ChatAttachmentRef, StreamEvent } from '../../transport/types';
 
 export interface UseComposerControllerOptions {
   baseUrl: string;
@@ -51,6 +51,18 @@ export function useComposerController({
   }, []);
 
   const isStreaming = activeThread.activeStream !== null;
+  const hasUploadingAttachment = activeThread.pendingAttachments.some(
+    (a) => a.status === 'uploading',
+  );
+  const hasErrorAttachment = activeThread.pendingAttachments.some(
+    (a) => a.status === 'error',
+  );
+  const readyAttachments: ChatAttachmentRef[] = activeThread.pendingAttachments
+    .filter((a) => a.status === 'ready' && a.pointer)
+    .map((a) => ({
+      id: a.pointer!.id,
+      filename: a.pointer!.filename,
+    }));
 
   const setDraft = useCallback(
     (draft: string) => {
@@ -144,7 +156,18 @@ export function useComposerController({
   const handleSend = useCallback(async () => {
     const rawDraft = activeThread.composerDraft;
     const trimmed = rawDraft.trim();
-    if (!trimmed || isStreaming || compacting || resetting) return;
+    if (isStreaming || compacting || resetting) return;
+
+    if (hasUploadingAttachment) {
+      setActionError('有观察附件仍在上传，请等待完成后再发送');
+      return;
+    }
+    if (hasErrorAttachment) {
+      setActionError('存在上传失败的附件，请先重试或移除后再发送');
+      return;
+    }
+
+    if (!trimmed && readyAttachments.length === 0) return;
 
     setActionError(null);
 
@@ -159,6 +182,9 @@ export function useComposerController({
       await handleReset();
       return;
     }
+
+    const messageText = trimmed ? rawDraft : '请结合所附观察材料查看。';
+    const attachmentsPayload = readyAttachments.length > 0 ? readyAttachments : undefined;
 
     let targetThreadKey = activeThread.key;
     let targetCaseId = activeCaseId ?? undefined;
@@ -181,6 +207,9 @@ export function useComposerController({
     }
 
     dispatch({ type: 'SET_COMPOSER_DRAFT', threadKey: activeThread.key, draft: '' });
+    if (attachmentsPayload) {
+      dispatch({ type: 'CLEAR_PENDING_ATTACHMENTS', threadKey: activeThread.key });
+    }
 
     const turnId = nextId('turn');
     const userMessageId = nextId('user');
@@ -190,7 +219,8 @@ export function useComposerController({
       threadKey: targetThreadKey,
       turnId,
       userMessageId,
-      content: rawDraft,
+      content: messageText,
+      attachments: attachmentsPayload,
       baselineBranchHead,
     });
 
@@ -205,10 +235,11 @@ export function useComposerController({
     try {
       await streamChat(
         {
-          message: rawDraft,
+          message: messageText,
           case_id: targetCaseId,
           branch: targetBranch,
           session_id: targetSessionId,
+          attachments: attachmentsPayload,
         },
         {
           onSessionId: (sid) => {
@@ -290,9 +321,12 @@ export function useComposerController({
     dispatch,
     handleCompact,
     handleReset,
+    hasErrorAttachment,
+    hasUploadingAttachment,
     isStreaming,
     onEnsureWorkBranch,
     onSessionRegistered,
+    readyAttachments,
     resetting,
   ]);
 
@@ -304,6 +338,9 @@ export function useComposerController({
     compacting,
     resetting,
     actionError,
+    hasUploadingAttachment,
+    hasErrorAttachment,
+    readyAttachmentCount: readyAttachments.length,
     setDraft,
     handleSend,
     handleAbort,

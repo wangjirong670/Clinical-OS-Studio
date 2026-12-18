@@ -181,6 +181,7 @@ export function AppShell() {
         <ChatStream
           threadKey={activeThread.key}
           messages={activeThread.messages}
+          baseUrl={ws.baseUrl}
           modelName={ws.health?.model_display_name || ws.health?.model}
           caseName={isCaseContext ? ws.activeCaseDetail!.name : null}
           activeBranch={ws.activeBranch}
