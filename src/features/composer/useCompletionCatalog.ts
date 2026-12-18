@@ -217,18 +217,32 @@ export function useCompletionCatalog(params: {
       }
     }
 
-    // 4. Primary source files (@primary:<rel_path>)
+    // 4. Route /api/sources entries by backend prefix (source:, plugin:, or primary)
     for (const file of sourceFiles) {
-      const token = `@primary:${file.rel_path}`;
+      const rel = file.rel_path;
+      let namespace: MentionCompletionItem['namespace'] = 'primary';
+      let token = `@primary:${rel}`;
+      let detail = '主真源';
+
+      if (rel.startsWith('source:')) {
+        namespace = 'source';
+        token = `@source:${rel.slice('source:'.length)}`;
+        detail = '挂载真源';
+      } else if (rel.startsWith('plugin:')) {
+        namespace = 'plugin';
+        token = `@plugin:${rel.slice('plugin:'.length)}`;
+        detail = '插件真源';
+      }
+
       if (seenTokens.has(token)) continue;
       seenTokens.add(token);
       items.push({
         kind: 'mention',
-        id: `primary:${file.rel_path}`,
-        namespace: 'primary',
+        id: `${namespace}:${rel}`,
+        namespace,
         insertText: token,
         label: token,
-        detail: '主真源',
+        detail,
       });
     }
 
@@ -241,8 +255,16 @@ export function useCompletionCatalog(params: {
     for (const plugin of plugins) {
       if (!Array.isArray(plugin.skills)) continue;
       for (const skill of plugin.skills) {
-        if (!skill || typeof skill.name !== 'string' || !skill.name.trim()) continue;
-        const skillName = skill.name.trim();
+        let skillName = '';
+        let description = '';
+        if (typeof skill === 'string') {
+          skillName = skill.trim();
+          description = `来自插件 ${plugin.name}`;
+        } else if (skill && typeof skill.name === 'string') {
+          skillName = skill.name.trim();
+          description = skill.description?.trim() || `来自插件 ${plugin.name}`;
+        }
+        if (!skillName) continue;
         items.push({
           kind: 'command',
           id: `plugin:${plugin.name}:${skillName}`,
@@ -250,7 +272,7 @@ export function useCompletionCatalog(params: {
           name: skillName,
           insertText: `/${skillName}`,
           label: `/${skillName}`,
-          description: skill.description || `来自插件 ${plugin.name}`,
+          description,
           pluginName: plugin.name,
         });
       }

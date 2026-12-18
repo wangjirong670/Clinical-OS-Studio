@@ -5,6 +5,7 @@ import { getAttachmentUrl } from '../../transport/attachments';
 export interface AttachmentStripProps {
   baseUrl: string;
   attachments: PendingAttachment[];
+  inputModalities?: string[];
   onRetry: (localId: string) => void;
   onRemove: (localId: string) => void;
 }
@@ -12,6 +13,7 @@ export interface AttachmentStripProps {
 export function AttachmentStrip({
   baseUrl,
   attachments,
+  inputModalities,
   onRetry,
   onRemove,
 }: AttachmentStripProps) {
@@ -19,12 +21,32 @@ export function AttachmentStrip({
     return null;
   }
 
+  const imageUnsupported =
+    Array.isArray(inputModalities) &&
+    inputModalities.length > 0 &&
+    !inputModalities.includes('image');
+  const hasImageAttachment = attachments.some((item) => item.kind === 'image');
+
   return (
     <div
       aria-label="待发送观察附件"
       className="mb-2 space-y-1.5 pb-2"
       style={{ borderBottom: '1px solid var(--border-subtle)' }}
     >
+      {imageUnsupported && hasImageAttachment && (
+        <p
+          role="status"
+          className="px-2 py-1 text-[11px]"
+          style={{
+            backgroundColor: 'var(--color-unverified-bg)',
+            border: '1px solid var(--color-unverified-border)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--color-unverified)',
+          }}
+        >
+          当前模型不支持图像输入，图片将仅作占位记录
+        </p>
+      )}
       <div className="flex flex-wrap gap-1.5">
         {attachments.map((item) => {
           const isError = item.status === 'error';

@@ -1,8 +1,10 @@
 import { Loader2 } from 'lucide-react';
 import type { UsageSnapshot } from '../state/types';
+import { computeEffectiveContextTokens } from '../state/usage';
 
 export interface ContextRingProps {
   usage: UsageSnapshot | null;
+  provider?: string | null;
   contextWindowTokens?: number | null;
   autoCompactPercent?: number;
   disabled?: boolean;
@@ -10,24 +12,20 @@ export interface ContextRingProps {
   onCompact: () => void;
 }
 
-function getPositiveTokenCount(usage: UsageSnapshot | null): number | null {
-  if (!usage) return null;
-  const candidate = usage.totalTokens ?? usage.inputTokens;
-  if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
-    return candidate;
-  }
-  return null;
-}
-
 export function ContextRing({
   usage,
+  provider,
   contextWindowTokens,
   autoCompactPercent = 80,
   disabled = false,
   compacting = false,
   onCompact,
 }: ContextRingProps) {
-  const usedTokens = getPositiveTokenCount(usage);
+  const effectiveTokens = computeEffectiveContextTokens(usage, provider ?? undefined);
+  const usedTokens =
+    typeof effectiveTokens === 'number' && Number.isFinite(effectiveTokens) && effectiveTokens > 0
+      ? effectiveTokens
+      : null;
   const windowTokens =
     typeof contextWindowTokens === 'number' &&
     Number.isFinite(contextWindowTokens) &&

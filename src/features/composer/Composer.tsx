@@ -27,6 +27,8 @@ export interface ComposerProps {
   activeCaseId: string | null;
   activeBranch: string | null;
   modelName?: string | null;
+  provider?: string | null;
+  inputModalities?: string[];
   contextWindowTokens?: number | null;
   autoCompactPercent?: number;
   disabledReadOnly?: boolean;
@@ -73,13 +75,13 @@ function detectCompletionTrigger(text: string, cursorPos: number): ActiveTrigger
     };
   }
 
-  const slashMatch = /(?:^|\s)\/([^\s]*)$/.exec(before);
+  const slashMatch = /^\/([^\s]*)$/.exec(before);
   if (slashMatch) {
     const query = slashMatch[1] ?? '';
     return {
       kind: 'command',
       query,
-      startIndex: before.length - query.length - 1,
+      startIndex: 0,
       endIndex: safePos,
     };
   }
@@ -137,6 +139,8 @@ export function Composer({
   activeCaseId,
   activeBranch,
   modelName,
+  provider,
+  inputModalities,
   contextWindowTokens,
   autoCompactPercent = 80,
   disabledReadOnly = false,
@@ -172,6 +176,7 @@ export function Composer({
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [dropError, setDropError] = useState<string | null>(null);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -447,34 +452,43 @@ export function Composer({
     e.preventDefault();
     dragDepthRef.current = 0;
     setIsDraggingOver(false);
+    setDropError(null);
 
-    const items = e.dataTransfer?.items ? Array.from(e.dataTransfer.items) : [];
-    const entries: WebkitEntryLike[] = [];
-    for (const item of items) {
-      const getEntry = (item as DataTransferItem & { webkitGetAsEntry?: () => WebkitEntryLike | null })
-        .webkitGetAsEntry;
-      if (typeof getEntry === 'function') {
-        const entry = getEntry.call(item);
-        if (entry) entries.push(entry);
-      }
-    }
-
-    if (entries.length > 0) {
-      for (const entry of entries) {
-        if (entry.isDirectory) {
-          const folderFiles = await readDirectoryFilesRecursive(entry);
-          attachments.enqueueFolderFiles(entry.name, folderFiles);
-        } else if (entry.isFile) {
-          const file = await readFileEntry(entry);
-          attachments.enqueueSingleFile(file, file.name);
+    try {
+      const items = e.dataTransfer?.items ? Array.from(e.dataTransfer.items) : [];
+      const entries: WebkitEntryLike[] = [];
+      for (const item of items) {
+        const getEntry = (item as DataTransferItem & { webkitGetAsEntry?: () => WebkitEntryLike | null })
+          .webkitGetAsEntry;
+        if (typeof getEntry === 'function') {
+          const entry = getEntry.call(item);
+          if (entry) entries.push(entry);
         }
       }
-      return;
-    }
 
-    const fallbackFiles = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
-    for (const file of fallbackFiles) {
-      attachments.enqueueSingleFile(file, file.name);
+      if (entries.length > 0) {
+        for (const entry of entries) {
+          if (entry.isDirectory) {
+            const folderFiles = await readDirectoryFilesRecursive(entry);
+            attachments.enqueueFolderFiles(entry.name, folderFiles);
+          } else if (entry.isFile) {
+            const file = await readFileEntry(entry);
+            attachments.enqueueSingleFile(file, file.name);
+          }
+        }
+        return;
+      }
+
+      const fallbackFiles = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+      for (const file of fallbackFiles) {
+        attachments.enqueueSingleFile(file, file.name);
+      }
+    } catch (err) {
+      setDropError(
+        err instanceof Error && err.message
+          ? `拖入内容读取失败：${err.message}`
+          : '拖入内容读取失败，请改用「+」选择文件或文件夹',
+      );
     }
   };
 
@@ -493,28 +507,45 @@ export function Composer({
     !composer.hasErrorAttachment &&
     (composer.draft.trim().length > 0 || composer.readyAttachmentCount > 0);
 
+  const visibleError = dropError ?? composer.actionError;
+
   return (
     <div className="mx-auto w-full max-w-[var(--reader-max-width)]">
-      {(composer.actionError || attachmentBlockingReason) && (
+      {(visibleError || attachmentBlockingReason) && (
         <div
           role="alert"
           className="mb-2 px-3 py-1.5 text-xs"
           style={{
-            backgroundColor: composer.actionError || composer.hasErrorAttachment
+            backgroundColor: visibleError || composer.hasErrorAttachment
               ? 'var(--color-fail-bg)'
               : 'var(--color-unverified-bg)',
             border: `1px solid ${
-              composer.actionError || composer.hasErrorAttachment
+              visibleError || composer.hasErrorAttachment
                 ? 'var(--color-fail-border)'
                 : 'var(--color-unverified-border)'
             }`,
             borderRadius: 'var(--radius-sm)',
-            color: composer.actionError || composer.hasErrorAttachment
+            color: visibleError || composer.hasErrorAttachment
               ? 'var(--color-fail)'
               : 'var(--color-unverified)',
           }}
         >
-          {composer.actionError ?? attachmentBlockingReason}
+          {visibleError ?? attachmentBlockingReason}
+        </div>
+      )}
+
+      {!visibleError && !attachmentBlockingReason && composer.actionNotice && (
+        <div
+          role="status"
+          className="mb-2 px-3 py-1.5 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-hairline)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          {composer.actionNotice}
         </div>
       )}
 
@@ -549,6 +580,7 @@ export function Composer({
         <AttachmentStrip
           baseUrl={baseUrl}
           attachments={attachments.pendingAttachments}
+          inputModalities={inputModalities}
           onRetry={attachments.retryAttachment}
           onRemove={attachments.removeAttachment}
         />
@@ -564,6 +596,7 @@ export function Composer({
               typeof e.target.selectionStart === 'number'
                 ? e.target.selectionStart
                 : nextVal.length;
+            setDropError(null);
             setCursorPos(nextPos);
             composer.setDraft(nextVal);
           }}
@@ -694,6 +727,7 @@ export function Composer({
 
             <ContextRing
               usage={composer.usage}
+              provider={provider}
               contextWindowTokens={contextWindowTokens}
               autoCompactPercent={autoCompactPercent}
               disabled={composer.isStreaming || disabledReadOnly}

@@ -3,11 +3,13 @@ import { useState, type ComponentPropsWithoutRef } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AssistantThreadMessage, UsageSnapshot } from '../../state/types';
+import { computeCacheHitPercent, computeEffectiveContextTokens } from '../../state/usage';
 import { TraceFold } from './TraceFold';
 
 export interface AssistantMessageProps {
   message: AssistantThreadMessage;
   modelName?: string | null;
+  provider?: string | null;
   onOpenReview?: () => void;
 }
 
@@ -140,7 +142,10 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
 };
 
-function formatUsageSummary(usage: UsageSnapshot | null): {
+function formatUsageSummary(
+  usage: UsageSnapshot | null,
+  provider?: string | null,
+): {
   tokensText: string;
   cacheText: string;
 } {
@@ -148,28 +153,38 @@ function formatUsageSummary(usage: UsageSnapshot | null): {
     return { tokensText: 'tokens —', cacheText: '缓存 —' };
   }
 
+  const effectiveInput = computeEffectiveContextTokens(usage, provider ?? undefined);
+  const computedTotal =
+    effectiveInput !== null
+      ? effectiveInput + (usage.outputTokens ?? 0)
+      : usage.outputTokens;
   const total =
-    usage.totalTokens ??
-    (usage.inputTokens !== null && usage.outputTokens !== null
-      ? usage.inputTokens + usage.outputTokens
-      : null);
+    usage.totalTokens !== null && (computedTotal === null || usage.totalTokens >= computedTotal)
+      ? usage.totalTokens
+      : computedTotal;
 
   const tokensText = total !== null ? `${total.toLocaleString()} tokens` : 'tokens —';
 
   let cacheText = '缓存 —';
-  if (usage.cachedTokens !== null) {
-    if (usage.inputTokens !== null && usage.inputTokens > 0) {
-      const pct = Math.min(100, Math.max(0, Math.round((usage.cachedTokens / usage.inputTokens) * 100)));
-      cacheText = `缓存 ${pct}%`;
-    } else {
-      cacheText = `缓存 ${usage.cachedTokens.toLocaleString()}`;
+  const cachePct = computeCacheHitPercent(usage, provider ?? undefined);
+  if (cachePct !== null) {
+    cacheText = `缓存 ${cachePct}%`;
+  } else {
+    const rawCache = usage.cacheReadTokens ?? usage.cachedTokens;
+    if (typeof rawCache === 'number' && Number.isFinite(rawCache) && rawCache >= 0) {
+      cacheText = `缓存 ${rawCache.toLocaleString()}`;
     }
   }
 
   return { tokensText, cacheText };
 }
 
-export function AssistantMessage({ message, modelName, onOpenReview }: AssistantMessageProps) {
+export function AssistantMessage({
+  message,
+  modelName,
+  provider,
+  onOpenReview,
+}: AssistantMessageProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -183,7 +198,7 @@ export function AssistantMessage({ message, modelName, onOpenReview }: Assistant
     }
   };
 
-  const { tokensText, cacheText } = formatUsageSummary(message.usage);
+  const { tokensText, cacheText } = formatUsageSummary(message.usage, provider);
   const displayModel = modelName && modelName.trim().length > 0 ? modelName : '未知';
 
   return (

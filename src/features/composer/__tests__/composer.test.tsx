@@ -221,6 +221,19 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
           201,
         );
       }
+      if (url.endsWith('/api/cases/case-li/branches') && init?.method === 'GET') {
+        return jsonResponse({
+          ok: true,
+          branches: [
+            { name: 'main', full_ref: 'refs/heads/main', head_oid: 'oid-main-2', is_main: true },
+            {
+              name: createdBranchName,
+              full_ref: `refs/heads/${createdBranchName}`,
+              head_oid: 'oid-new-draft-2',
+            },
+          ],
+        });
+      }
       if (url.endsWith('/api/chat')) {
         sentChatBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
         return sseResponse(
@@ -268,23 +281,56 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
 
     rerender(
       <ContextRing
-        usage={{ inputTokens: 60000, outputTokens: 4000, totalTokens: 64000, cachedTokens: null }}
+        usage={{
+          inputTokens: 60000,
+          outputTokens: 4000,
+          totalTokens: 64000,
+          cachedTokens: null,
+          cacheReadTokens: null,
+          cacheWriteTokens: null,
+        }}
         contextWindowTokens={null}
         onCompact={onCompact}
       />,
     );
     expect(screen.getByText('—')).toBeInTheDocument();
 
+    // ContextRing measures effective input tokens only (60000 / 128000 = 47%, NOT including 4000 outputTokens)
     rerender(
       <ContextRing
-        usage={{ inputTokens: 60000, outputTokens: 4000, totalTokens: 64000, cachedTokens: null }}
+        usage={{
+          inputTokens: 60000,
+          outputTokens: 4000,
+          totalTokens: 64000,
+          cachedTokens: null,
+          cacheReadTokens: null,
+          cacheWriteTokens: null,
+        }}
+        contextWindowTokens={128000}
+        onCompact={onCompact}
+      />,
+    );
+    expect(screen.getByText('47%')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /上下文水位 47%/ }));
+    expect(onCompact).toHaveBeenCalledTimes(1);
+
+    // Anthropic prompt tokens include input + cache_read + cache_write (10000 + 40000 + 14000 = 64000 -> 50%)
+    rerender(
+      <ContextRing
+        provider="anthropic"
+        usage={{
+          inputTokens: 10000,
+          outputTokens: 4000,
+          totalTokens: null,
+          cachedTokens: 40000,
+          cacheReadTokens: 40000,
+          cacheWriteTokens: 14000,
+        }}
         contextWindowTokens={128000}
         onCompact={onCompact}
       />,
     );
     expect(screen.getByText('50%')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /上下文水位 50%/ }));
-    expect(onCompact).toHaveBeenCalledTimes(1);
 
     cleanup();
 
@@ -488,5 +534,80 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     fireEvent.keyDown(textarea, { key: 'Enter' });
 
     await waitFor(() => expect(chatCalled).toBe(true));
+  });
+
+  it('passes /compact <instruction>, suppresses fake divider when compacted=false, and restores draft on HTTP 409 conflict', async () => {
+    const compactBodies: Array<Record<string, unknown>> = [];
+    let compactCall = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+
+      if (url.endsWith('/api/sessions/compact')) {
+        compactCall += 1;
+        compactBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        if (compactCall === 1) {
+          return jsonResponse({
+            ok: true,
+            compacted: false,
+            epoch: 0,
+            folded_messages: 0,
+            kept_messages: 2,
+            summary: '',
+            message: '当前对话较短，无需压缩',
+          });
+        }
+        return jsonResponse({
+          ok: true,
+          compacted: true,
+          epoch: 1,
+          folded_messages: 4,
+          kept_messages: 2,
+          summary: '已保留血压变化与用药方案',
+          message: null,
+        });
+      }
+
+      if (url.endsWith('/api/chat')) {
+        return jsonResponse(
+          { ok: false, code: 'active_turn_conflict', error: 'active turn already running' },
+          409,
+        );
+      }
+
+      return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
+    });
+
+    render(<App />);
+    const textarea = await screen.findByLabelText('消息输入框');
+
+    // 1) /compact <instruction> with compacted=false shows gentle notice and NO divider
+    fireEvent.change(textarea, { target: { value: '/compact 保留血压指标' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('当前对话较短，无需压缩')).toBeInTheDocument();
+    expect(compactBodies[0]).toEqual({ instruction: '保留血压指标' });
+    expect(screen.queryByText(/上下文已压缩/)).not.toBeInTheDocument();
+
+    // 2) compacted=true inserts divider with summary
+    fireEvent.change(textarea, { target: { value: '/compact 保留关键用药' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText(/上下文已压缩（第 1 轮 · 折叠 4 条，保留 2 条）/)).toBeInTheDocument();
+    expect(compactBodies[1]).toEqual({ instruction: '保留关键用药' });
+
+    // 3) HTTP 409 conflict restores draft and displays friendly message
+    fireEvent.change(textarea, { target: { value: '需要保留的临床草稿' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.some((el) => el.textContent?.includes('当前有正在进行的回复，请稍候或先中止'))).toBe(true);
+    await waitFor(() => {
+      expect(textarea).toHaveValue('需要保留的临床草稿');
+    });
   });
 });

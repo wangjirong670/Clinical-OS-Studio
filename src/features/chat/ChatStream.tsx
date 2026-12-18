@@ -1,7 +1,8 @@
-import { ArrowDown, Paperclip } from 'lucide-react';
+import { ArrowDown, ChevronDown, ChevronRight, Paperclip } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { getBrandingConfig } from '../../config/branding';
 import { formatBranchHumanLabel } from '../../state/branching';
-import type { ThreadMessage } from '../../state/types';
+import type { CompactionDividerMessage, ThreadMessage } from '../../state/types';
 import { getAttachmentUrl } from '../../transport/attachments';
 import { AssistantMessage } from './AssistantMessage';
 import { SystemReceiptMessage } from './SystemReceiptMessage';
@@ -11,12 +12,65 @@ export interface ChatStreamProps {
   messages: ThreadMessage[];
   baseUrl?: string;
   modelName?: string | null;
+  provider?: string | null;
   caseName?: string | null;
   activeBranch?: string | null;
   sessionId?: string | null;
   mainFilesCount?: number;
   mainHistoryCount?: number;
   onOpenReview?: () => void;
+}
+
+function CompactionDivider({ message }: { message: CompactionDividerMessage }) {
+  const [open, setOpen] = useState(false);
+  const hasSummary = typeof message.summary === 'string' && message.summary.trim().length > 0;
+
+  return (
+    <div role="separator" className="space-y-1.5 py-2 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+      <div className="flex items-center gap-3 tabular-nums">
+        <span className="h-px flex-1" style={{ backgroundColor: 'var(--border-subtle)' }} />
+        <span>
+          上下文已压缩（第 {message.epoch} 轮 · 折叠 {message.foldedMessages} 条，保留{' '}
+          {message.keptMessages} 条）
+        </span>
+        <span className="h-px flex-1" style={{ backgroundColor: 'var(--border-subtle)' }} />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px]">
+        <span>压缩摘要仅作派生视图，不替代正式病历或只读真源事实</span>
+        {hasSummary && (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+          >
+            {open ? (
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3 w-3" aria-hidden="true" />
+            )}
+            <span>{open ? '收起派生摘要' : '查看派生摘要'}</span>
+          </button>
+        )}
+      </div>
+
+      {open && hasSummary && (
+        <div
+          data-testid="compaction-summary-panel"
+          className="mx-auto max-w-[92%] whitespace-pre-wrap px-3 py-2 text-xs leading-relaxed"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          {message.summary}
+        </div>
+      )}
+    </div>
+  );
 }
 
 const NEAR_BOTTOM_THRESHOLD_PX = 64;
@@ -31,6 +85,7 @@ export function ChatStream({
   messages,
   baseUrl,
   modelName,
+  provider,
   caseName,
   activeBranch,
   sessionId,
@@ -38,6 +93,7 @@ export function ChatStream({
   mainHistoryCount = 0,
   onOpenReview,
 }: ChatStreamProps) {
+  const branding = getBrandingConfig();
   const scrollRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
@@ -111,15 +167,15 @@ export function ChatStream({
               ) : (
                 <div className="space-y-3">
                   <p className="text-xs tracking-wide" style={{ color: 'var(--ink-muted)' }}>
-                    Clinical-OS Studio
+                    {branding.appName}
                   </p>
                   <h2 className="text-xl font-medium" style={{ color: 'var(--ink-primary)' }}>
-                    {sessionId ? '纯问答会话已载入' : '开始一次临床问答或病例推演'}
+                    {sessionId ? '纯问答会话已载入' : branding.welcomeTitle}
                   </h2>
                   <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
                     {sessionId
                       ? `当前为未分组纯问答会话 ${sessionId}（暂无消息记录），不会写入任何正式病历账本。`
-                      : '当前处于未分组纯问答模式；也可从左侧选择或新建病例，在隔离的草稿分支中推进诊疗记录与「确认·留痕」。'}
+                      : branding.welcomeSubtitle}
                   </p>
                 </div>
               )}
@@ -191,33 +247,14 @@ export function ChatStream({
                       key={msg.id}
                       message={msg}
                       modelName={modelName}
+                      provider={provider}
                       onOpenReview={onOpenReview}
                     />
                   );
                 }
 
                 if (msg.kind === 'compaction_divider') {
-                  return (
-                    <div
-                      key={msg.id}
-                      role="separator"
-                      className="flex items-center gap-3 py-2 text-[11px] tabular-nums"
-                      style={{ color: 'var(--ink-muted)' }}
-                    >
-                      <span
-                        className="h-px flex-1"
-                        style={{ backgroundColor: 'var(--border-subtle)' }}
-                      />
-                      <span>
-                        上下文已压缩（第 {msg.epoch} 轮 · 折叠 {msg.foldedMessages} 条，保留{' '}
-                        {msg.keptMessages} 条）
-                      </span>
-                      <span
-                        className="h-px flex-1"
-                        style={{ backgroundColor: 'var(--border-subtle)' }}
-                      />
-                    </div>
-                  );
+                  return <CompactionDivider key={msg.id} message={msg} />;
                 }
 
                 return <SystemReceiptMessage key={msg.id} message={msg} />;

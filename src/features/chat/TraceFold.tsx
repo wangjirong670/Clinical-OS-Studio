@@ -1,7 +1,12 @@
 import { AlertTriangle, CheckCircle2, ChevronRight, Loader2, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import type { ToolStep, TurnStatus } from '../../state/types';
-import { getToolLabel, isKnownToolName } from './toolLabels';
+import {
+  formatToolStepLabel,
+  isKnownToolName,
+  isMcpToolName,
+  parseMcpToolName,
+} from './toolLabels';
 
 export interface TraceFoldProps {
   reasoning: string;
@@ -41,7 +46,10 @@ function buildSummaryText(props: TraceFoldProps): string {
   if (props.steps.length > 0) {
     const labels: string[] = [];
     for (const step of props.steps) {
-      const label = getToolLabel(step.toolName);
+      const mcp = parseMcpToolName(step.toolName);
+      const label = mcp
+        ? `外部工具（${mcp.server}）`
+        : formatToolStepLabel(step.toolName, step.args);
       if (!labels.includes(label)) {
         labels.push(label);
       }
@@ -142,8 +150,9 @@ export function TraceFold(props: TraceFoldProps) {
               </p>
               <ul className="space-y-2">
                 {steps.map((step) => {
-                  const label = getToolLabel(step.toolName);
+                  const label = formatToolStepLabel(step.toolName, step.args);
                   const known = isKnownToolName(step.toolName);
+                  const mcp = isMcpToolName(step.toolName) ? parseMcpToolName(step.toolName) : null;
                   const formattedArgs = formatPayload(step.args);
                   const formattedResult = formatPayload(step.result);
 
@@ -162,6 +171,18 @@ export function TraceFold(props: TraceFoldProps) {
                           <span className="truncate font-medium" style={{ color: 'var(--ink-primary)' }}>
                             {label}
                           </span>
+                          {mcp && (
+                            <span
+                              className="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                              style={{
+                                backgroundColor: 'var(--bg-selection)',
+                                color: 'var(--ink-secondary)',
+                              }}
+                              title={`外部 MCP 服务：${mcp.server}`}
+                            >
+                              外部 MCP · {mcp.server}
+                            </span>
+                          )}
                           {known && label !== step.toolName && (
                             <code
                               className="shrink-0 text-[11px]"

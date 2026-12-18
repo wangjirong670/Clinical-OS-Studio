@@ -331,4 +331,61 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
     expect(screen.queryByLabelText('待发送观察附件')).not.toBeInTheDocument();
     expect(textarea).toHaveValue('请看化验单');
   });
+
+  it('shows gentle notice when model lacks image modality and handles drop errors gracefully', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) {
+        return jsonResponse({ ...makeMockHealth(), input_modalities: ['text'] });
+      }
+      if (url.endsWith('/api/provider/config')) {
+        return jsonResponse({ ...makeMockProviderConfig(), input_modalities: ['text'] });
+      }
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      if (url.endsWith('/api/attachments?filename=ecg.png') && init?.method === 'POST') {
+        return jsonResponse({
+          id: 'sha-ecg.png',
+          filename: 'ecg.png',
+          mime_type: 'image/png',
+          sha256: 'sha-ecg',
+          bytes: 4,
+          kind: 'image',
+          url: '/api/attachments/sha-ecg.png',
+        });
+      }
+      return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
+    });
+
+    render(<App />);
+    const fileInput = (await screen.findByLabelText('上传文件或图片')) as HTMLInputElement;
+    const ecgFile = new File([new Uint8Array([1, 2, 3, 4])], 'ecg.png', { type: 'image/png' });
+    fireEvent.change(fileInput, { target: { files: [ecgFile] } });
+
+    const strip = await screen.findByLabelText('待发送观察附件');
+    expect(
+      await within(strip).findByText('当前模型不支持图像输入，图片将仅作占位记录'),
+    ).toBeInTheDocument();
+
+    // Simulate failing drag-and-drop entry read
+    const dropZone = strip.parentElement!;
+    fireEvent.drop(dropZone, {
+      dataTransfer: {
+        items: [
+          {
+            webkitGetAsEntry: () => ({
+              isFile: true,
+              isDirectory: false,
+              name: 'broken.pdf',
+              file: (_ok: unknown, errCb: (err: unknown) => void) =>
+                errCb(new Error('无法读取本地文件')),
+            }),
+          },
+        ],
+        files: [],
+      },
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('拖入内容读取失败：无法读取本地文件');
+  });
 });

@@ -88,7 +88,11 @@ describe('S8 Composer @ and / completion', () => {
         return jsonResponse({
           ok: true,
           configured: true,
-          files: [{ rel_path: 'guideline.md', size_bytes: 512, sha256: 'sha-g' }],
+          files: [
+            { rel_path: 'guideline.md', size_bytes: 512, sha256: 'sha-g' },
+            { rel_path: 'source:cardio_ref/esc-2023.md', size_bytes: 1024, sha256: 'sha-s' },
+            { rel_path: 'plugin:cardiology/hf-guide.md', size_bytes: 768, sha256: 'sha-p' },
+          ],
         });
       }
       if (url.endsWith('/api/sources/mounts')) {
@@ -155,14 +159,19 @@ describe('S8 Composer @ and / completion', () => {
     await waitFor(() => {
       expect(within(listbox).getByRole('option', { name: /@case:admission\.md/ })).toBeInTheDocument();
     });
-    expect(within(listbox).getByRole('option', { name: /@source:cardio_ref/ })).toBeInTheDocument();
-    expect(within(listbox).getByRole('option', { name: /@plugin:cardiology/ })).toBeInTheDocument();
+    expect(within(listbox).getByRole('option', { name: /@source:cardio_ref \/refs\/cardio/ })).toBeInTheDocument();
+    expect(within(listbox).getByRole('option', { name: /@source:cardio_ref\/esc-2023\.md/ })).toBeInTheDocument();
+    expect(within(listbox).getByRole('option', { name: /@plugin:cardiology\/hf-guide\.md/ })).toBeInTheDocument();
+    expect(within(listbox).getByRole('option', { name: /@plugin:cardiology 心内科插件/ })).toBeInTheDocument();
     expect(within(listbox).getByRole('option', { name: /@primary:guideline\.md/ })).toBeInTheDocument();
+    // Never prefix source: or plugin: with @primary:
+    expect(within(listbox).queryByText(/@primary:source:/)).not.toBeInTheDocument();
+    expect(within(listbox).queryByText(/@primary:plugin:/)).not.toBeInTheDocument();
 
     // First option (@case:admission.md) is active; ArrowDown moves to @source:cardio_ref
     fireEvent.keyDown(textarea, { key: 'ArrowDown' });
     expect(
-      within(listbox).getByRole('option', { name: /@source:cardio_ref/ }),
+      within(listbox).getByRole('option', { name: /@source:cardio_ref \/refs\/cardio/ }),
     ).toHaveAttribute('aria-selected', 'true');
 
     // Enter replaces @ with @source:cardio_ref + space and does NOT submit
@@ -269,7 +278,7 @@ describe('S8 Composer @ and / completion', () => {
               name: 'helper',
               skills: [
                 { name: 'compact', description: '插件自定义压缩' },
-                { name: 'soap-note', description: '生成 SOAP 病历' },
+                'soap-note',
               ],
             },
           ],
@@ -316,13 +325,21 @@ describe('S8 Composer @ and / completion', () => {
     fireEvent.keyDown(textarea, { key: 'Escape' });
     expect(screen.queryByRole('listbox', { name: '命令与专科技能补全' })).not.toBeInTheDocument();
 
-    // Re-trigger with space + /soap
+    // Inline slashes (e.g. BP 120/80 or space + /soap) must NOT trigger slash popover
+    fireEvent.change(textarea, { target: { value: '血压 120/80', selectionStart: 9 } });
+    expect(screen.queryByRole('listbox', { name: '命令与专科技能补全' })).not.toBeInTheDocument();
+
     fireEvent.change(textarea, { target: { value: '请用 /soap', selectionStart: 8 } });
+    expect(screen.queryByRole('listbox', { name: '命令与专科技能补全' })).not.toBeInTheDocument();
+
+    // Line-start /soap triggers popover properly and supports string skill entries
+    fireEvent.change(textarea, { target: { value: '/soap', selectionStart: 5 } });
     const listbox2 = await screen.findByRole('listbox', { name: '命令与专科技能补全' });
     expect(within(listbox2).getByRole('option', { name: /\/soap-note/ })).toBeInTheDocument();
+    expect(within(listbox2).getByText('helper · 来自插件 helper')).toBeInTheDocument();
 
     fireEvent.keyDown(textarea, { key: 'Tab' });
-    expect(textarea.value).toBe('请用 /soap-note ');
+    expect(textarea.value).toBe('/soap-note ');
     expect(chatCalled).toBe(false);
 
     // Selecting built-in /compact executes compactSession directly

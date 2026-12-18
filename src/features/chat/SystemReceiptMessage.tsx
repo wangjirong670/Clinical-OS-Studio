@@ -114,6 +114,30 @@ export function SystemReceiptMessage({ message }: SystemReceiptMessageProps) {
             <dt style={{ color: 'var(--ink-muted)' }}>report_sha256:</dt>
             <dd className="break-all">{message.reportSha256}</dd>
           </div>
+          {message.confirmedAt && (
+            <div className="flex flex-wrap gap-2">
+              <dt style={{ color: 'var(--ink-muted)' }}>Confirmed-At:</dt>
+              <dd className="break-all">{message.confirmedAt}</dd>
+            </div>
+          )}
+          {message.verifiedSummary && (
+            <div className="flex flex-wrap gap-2">
+              <dt style={{ color: 'var(--ink-muted)' }}>Verified-Summary:</dt>
+              <dd className="break-all">{message.verifiedSummary}</dd>
+            </div>
+          )}
+          {message.correctsCommit && (
+            <div className="flex flex-wrap gap-2">
+              <dt style={{ color: 'var(--ink-muted)' }}>Corrects-Commit:</dt>
+              <dd className="break-all">{message.correctsCommit}</dd>
+            </div>
+          )}
+          {message.sessionRef && (
+            <div className="flex flex-wrap gap-2">
+              <dt style={{ color: 'var(--ink-muted)' }}>Session-Ref:</dt>
+              <dd className="break-all">{message.sessionRef}</dd>
+            </div>
+          )}
         </dl>
       )}
     </div>
