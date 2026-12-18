@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useActiveThread } from '../../state/store';
 import { ChatStream } from '../chat';
 import { Composer } from '../composer';
+import { ReviewPanel } from '../review';
 import { BranchSwitcher } from './BranchSwitcher';
 import { ConnectionCard } from './ConnectionCard';
 import { LeftSidebar } from './LeftSidebar';
@@ -14,6 +15,7 @@ export function AppShell() {
   const activeThread = useActiveThread();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [reviewRefreshNonce, setReviewRefreshNonce] = useState(0);
 
   if (ws.connectionStatus === 'connecting' && !ws.health) {
     return (
@@ -185,6 +187,14 @@ export function AppShell() {
           sessionId={activeThread.sessionId}
           mainFilesCount={ws.activeCaseDetail?.main_files.length ?? 0}
           mainHistoryCount={ws.activeCaseDetail?.main_history.length ?? 0}
+          onOpenReview={
+            isCaseContext
+              ? () => {
+                  setDrawerOpen(true);
+                  setReviewRefreshNonce((n) => n + 1);
+                }
+              : undefined
+          }
         />
 
         <div data-slot="composer-anchor" className="shrink-0 px-6 pb-4 pt-1">
@@ -211,7 +221,15 @@ export function AppShell() {
         caseName={ws.activeCaseDetail?.name ?? null}
         branchName={ws.activeBranch}
         onClose={() => setDrawerOpen(false)}
-      />
+      >
+        <ReviewPanel
+          open={drawerOpen && isCaseContext}
+          baseUrl={ws.baseUrl}
+          caseId={ws.activeCaseId}
+          branchName={ws.activeBranch}
+          refreshNonce={reviewRefreshNonce}
+        />
+      </RightDrawer>
     </div>
   );
 }

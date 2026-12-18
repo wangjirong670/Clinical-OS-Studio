@@ -1,4 +1,4 @@
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, FilePenLine } from 'lucide-react';
 import { useState, type ComponentPropsWithoutRef } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -8,6 +8,7 @@ import { TraceFold } from './TraceFold';
 export interface AssistantMessageProps {
   message: AssistantThreadMessage;
   modelName?: string | null;
+  onOpenReview?: () => void;
 }
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -168,7 +169,7 @@ function formatUsageSummary(usage: UsageSnapshot | null): {
   return { tokensText, cacheText };
 }
 
-export function AssistantMessage({ message, modelName }: AssistantMessageProps) {
+export function AssistantMessage({ message, modelName, onOpenReview }: AssistantMessageProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -236,6 +237,57 @@ export function AssistantMessage({ message, modelName }: AssistantMessageProps) 
           }}
         >
           {message.errorMessage ?? '流式响应异常中断'}
+        </div>
+      )}
+
+      {/* End-of-turn edit card: shown ONLY when this turn actually wrote/edited files */}
+      {message.turnHasEdits && (
+        <div
+          data-testid="turn-edit-card"
+          className="mt-2 flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-hairline)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--ink-primary)',
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <FilePenLine
+              className="h-3.5 w-3.5 shrink-0"
+              style={{ color: 'var(--ink-secondary)' }}
+              aria-hidden="true"
+            />
+            <span className="truncate font-medium">
+              {message.editedPaths.length > 0
+                ? `已编辑 ${message.editedPaths.length} 个文件`
+                : '草稿已更新'}
+            </span>
+            {message.editedPaths.length > 0 && (
+              <span
+                className="truncate text-[11px]"
+                style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}
+              >
+                {message.editedPaths.slice(0, 2).join(', ')}
+                {message.editedPaths.length > 2 ? ` 等 ${message.editedPaths.length} 项` : ''}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenReview}
+            disabled={!onOpenReview}
+            className="shrink-0 px-2.5 py-1 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-hairline)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--ink-primary)',
+            }}
+          >
+            审阅
+          </button>
         </div>
       )}
 

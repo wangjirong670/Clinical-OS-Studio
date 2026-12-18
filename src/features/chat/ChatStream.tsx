@@ -13,6 +13,7 @@ export interface ChatStreamProps {
   sessionId?: string | null;
   mainFilesCount?: number;
   mainHistoryCount?: number;
+  onOpenReview?: () => void;
 }
 
 const NEAR_BOTTOM_THRESHOLD_PX = 64;
@@ -26,6 +27,7 @@ export function ChatStream({
   sessionId,
   mainFilesCount = 0,
   mainHistoryCount = 0,
+  onOpenReview,
 }: ChatStreamProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
@@ -140,6 +142,7 @@ export function ChatStream({
                       key={msg.id}
                       message={msg}
                       modelName={modelName}
+                      onOpenReview={onOpenReview}
                     />
                   );
                 }

@@ -5,6 +5,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react';
 import {
   clampDrawerWidth,
@@ -20,6 +21,7 @@ export interface RightDrawerProps {
   caseName: string | null;
   branchName: string | null;
   onClose: () => void;
+  children?: ReactNode;
 }
 
 export function RightDrawer({
@@ -27,6 +29,7 @@ export function RightDrawer({
   caseName,
   branchName,
   onClose,
+  children,
 }: RightDrawerProps) {
   const [width, setWidth] = useState<number>(() => getDrawerWidthPreference());
   const dragStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -137,24 +140,26 @@ export function RightDrawer({
       </header>
 
       <div className="flex-1 overflow-y-auto p-5">
-        <div
-          className="space-y-2 p-4 text-sm"
-          style={{
-            backgroundColor: 'var(--bg-elevated)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 'var(--radius-md)',
-            color: 'var(--ink-secondary)',
-          }}
-        >
-          <p className="font-medium" style={{ color: 'var(--ink-primary)' }}>
-            {caseName ? `${caseName} · 草稿核对准备就绪` : '审阅面板'}
-          </p>
-          <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
-            {branchName === 'main'
-              ? '当前处于只读正式病历分支。切换到草稿分支并产生改动后，可在此核对三灯校验、逐文件 Diff 并执行「确认·留痕并合入」。'
-              : 'S6 将在此挂载逐文件 Diff、确定性三灯校验明细与「确认·留痕并合入」预填卡。'}
-          </p>
-        </div>
+        {children ?? (
+          <div
+            className="space-y-2 p-4 text-sm"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-md)',
+              color: 'var(--ink-secondary)',
+            }}
+          >
+            <p className="font-medium" style={{ color: 'var(--ink-primary)' }}>
+              {caseName ? `${caseName} · 草稿核对准备就绪` : '审阅面板'}
+            </p>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+              {branchName === 'main'
+                ? '当前处于只读正式病历分支。切换到草稿分支并产生改动后，可在此核对三灯校验、逐文件 Diff 并执行「确认·留痕并合入」。'
+                : '选择草稿分支后即可查看差异与确定性三灯校验。'}
+            </p>
+          </div>
+        )}
       </div>
     </aside>
   );
