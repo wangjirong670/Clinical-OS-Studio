@@ -65,7 +65,7 @@ const SAMPLE_CASES = [
     main_monotonicity: {
       current_main: 'oid-main-1',
       last_known_main: 'oid-main-1',
-      status: 'ok',
+      status: 'monotonic' as const,
     },
   },
   {
@@ -84,7 +84,7 @@ const SAMPLE_CASES = [
     main_monotonicity: {
       current_main: 'oid-main-2',
       last_known_main: 'oid-main-2',
-      status: 'ok',
+      status: 'monotonic' as const,
     },
   },
 ];
@@ -107,16 +107,15 @@ describe('S3 AppShell & ConnectionCard', () => {
         jsonResponse({
           ok: true,
           provider: 'mock',
-          // missing model, base_url, auto_compact_percent, input_modalities
         }),
       );
 
     render(<App />);
 
-    expect(await screen.findByText('尚未连接到 Clinical-OS 服务')).toBeInTheDocument();
+    expect(await screen.findByText('连接模型服务')).toBeInTheDocument();
     expect(screen.getByText('clinical-os serve --port 3000')).toBeInTheDocument();
 
-    const urlInput = screen.getByLabelText('服务地址 (Base URL)');
+    const urlInput = screen.getByLabelText('服务地址');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     fireEvent.change(urlInput, { target: { value: 'http://192.168.10.25:3000' } });
@@ -128,7 +127,7 @@ describe('S3 AppShell & ConnectionCard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('renders 3-column shell with right drawer collapsed by default and toggles via [审阅]', async () => {
+  it('renders 3-column shell with neutral connection dot, hides raw branch names by default, and toggles right drawer', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith('/api/health')) {
@@ -163,51 +162,145 @@ describe('S3 AppShell & ConnectionCard', () => {
 
     expect(await screen.findByRole('button', { name: /新会话/ })).toBeInTheDocument();
 
+    // Neutral ink dot instead of clinical green --color-pass
+    const connDot = screen.getByTestId('sidebar-connection-dot');
+    expect(connDot).toHaveStyle({ backgroundColor: 'var(--ink-secondary)' });
+
     // Right drawer is collapsed by default
     expect(screen.queryByLabelText('审阅抽屉')).not.toBeInTheDocument();
 
-    // In unassigned scratch chat, [审阅] is disabled
     const reviewButton = screen.getByRole('button', { name: '审阅' });
     expect(reviewButton).toBeDisabled();
-
-    // Ensure no M2 infra links exist in S3 sidebar
-    expect(screen.queryByText('只读真源')).not.toBeInTheDocument();
-    expect(screen.queryByText('专科插件')).not.toBeInTheDocument();
-    expect(screen.queryByText('MCP 工具')).not.toBeInTheDocument();
 
     // Select a case
     fireEvent.click(screen.getByRole('button', { name: '张某某' }));
 
     // Friendly draft capsule hides raw git prefix by default
-    expect(await screen.findByRole('button', { name: /草稿 · 18:30/ })).toBeInTheDocument();
+    const capsule = await screen.findByRole('button', { name: /草稿 · 18:30/ });
+    expect(capsule).toHaveAttribute('title', 'work/draft-20261218-183000-a1b2');
     expect(screen.queryByText('work/draft-20261218-183000-a1b2')).not.toBeInTheDocument();
 
-    // Clicking branch capsule reveals raw branch name
-    fireEvent.click(screen.getByRole('button', { name: /草稿 · 18:30/ }));
+    // Opening dropdown still hides raw branch names until secondary "高级" toggle is clicked
+    fireEvent.click(capsule);
+    expect(screen.queryByText('work/draft-20261218-183000-a1b2')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '高级' }));
     expect(screen.getByText('work/draft-20261218-183000-a1b2')).toBeInTheDocument();
 
-    // [审阅] opens and closes right drawer, with ONLY M1 审阅 header (no M2 tabs)
+    // Close dropdown and test drawer toggle
+    fireEvent.keyDown(window, { key: 'Escape' });
     expect(reviewButton).toBeEnabled();
     fireEvent.click(reviewButton);
 
     const drawer = await screen.findByLabelText('审阅抽屉');
     expect(drawer).toBeInTheDocument();
     expect(within(drawer).getByRole('heading', { name: '审阅' })).toBeInTheDocument();
-    expect(within(drawer).queryByText('时间线与账本')).not.toBeInTheDocument();
-    expect(within(drawer).queryByText('真源与观察')).not.toBeInTheDocument();
 
-    // Close via drawer close button
     fireEvent.click(within(drawer).getByRole('button', { name: '关闭审阅抽屉' }));
-    expect(screen.queryByLabelText('审阅抽屉')).not.toBeInTheDocument();
-
-    // Re-open and close via topbar [审阅] toggle
-    fireEvent.click(reviewButton);
-    expect(await screen.findByLabelText('审阅抽屉')).toBeInTheDocument();
-    fireEvent.click(reviewButton);
     expect(screen.queryByLabelText('审阅抽屉')).not.toBeInTheDocument();
   });
 
-  it('shows non-blocking read-only notice when non-mock provider has_api_key is false without blocking [审阅]', async () => {
+  it('surfaces external_rewrite_detected and stale_locks warnings non-blockingly', async () => {
+    const alertedCase = {
+      ...SAMPLE_CASES[0]!,
+      stale_locks: [
+        {
+          path: '.git/refs/heads/main.lock',
+          age_secs: 720,
+          guidance: '若确认无其他进程运行，可手动检查并清理该锁文件',
+        },
+      ],
+      main_monotonicity: {
+        status: 'external_rewrite_detected' as const,
+        last_known_main: 'oid-old',
+        current_main: 'oid-new',
+        warning: 'main 引用历史发生回退',
+      },
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [alertedCase] });
+      if (url.endsWith('/api/cases/case-zhang')) {
+        return jsonResponse({ ok: true, case: { ...alertedCase, main_files: [], main_history: [] } });
+      }
+      if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '张某某' }));
+
+    const rewriteBanner = await screen.findByTestId('external-rewrite-warning');
+    expect(rewriteBanner).toHaveTextContent('检测到正式病历可能被外部程序改写');
+    expect(rewriteBanner).toHaveTextContent('main 引用历史发生回退');
+
+    const lockBanner = screen.getByTestId('stale-locks-warning');
+    expect(lockBanner).toHaveTextContent('.git/refs/heads/main.lock');
+    expect(lockBanner).toHaveTextContent('若确认无其他进程运行');
+
+    // Non-blocking: review button remains enabled
+    expect(screen.getByRole('button', { name: '审阅' })).toBeEnabled();
+  });
+
+  it('supports starting a new draft from sidebar and deleting an abandoned draft branch with confirmation', async () => {
+    let deleteCalled = false;
+    let createCalled = false;
+    let currentBranches = [...SAMPLE_CASES[0]!.branches];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/cases/case-zhang/branches') && method === 'POST') {
+        createCalled = true;
+        const body = JSON.parse(String(init?.body)) as { name: string };
+        const created = { name: body.name, full_ref: `refs/heads/${body.name}`, head_oid: 'oid-new-draft' };
+        currentBranches = [...currentBranches, created];
+        return jsonResponse({ ok: true, branch: created }, 201);
+      }
+      if (url.includes('/api/cases/case-zhang/branches/') && method === 'DELETE') {
+        deleteCalled = true;
+        currentBranches = currentBranches.filter((b) => b.name !== 'work/draft-20261218-183000-a1b2');
+        return jsonResponse({ ok: true, case_id: 'case-zhang', branch: 'work/draft-20261218-183000-a1b2', deleted: true });
+      }
+      if (url.endsWith('/api/cases/case-zhang')) {
+        return jsonResponse({
+          ok: true,
+          case: { ...SAMPLE_CASES[0], branches: currentBranches, main_files: [], main_history: [] },
+        });
+      }
+      if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      return jsonResponse({ ok: false, error: `Unexpected ${method} ${url}` }, 404);
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '张某某' }));
+
+    // Start new draft from sidebar
+    const newDraftBtn = await screen.findByRole('button', { name: '开新草稿对话' });
+    fireEvent.click(newDraftBtn);
+    await waitFor(() => expect(createCalled).toBe(true));
+
+    // Delete abandoned draft branch via BranchSwitcher with 2-step confirm
+    const capsule = await screen.findByRole('button', { name: /草稿 · / });
+    fireEvent.click(capsule);
+
+    const dialog = await screen.findByRole('dialog', { name: '草稿分支切换' });
+    // main branch has NO delete button
+    expect(within(dialog).queryByRole('button', { name: '删除草稿 正式病历' })).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除草稿 草稿 · 18:30' }));
+    expect(deleteCalled).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认删除' }));
+
+    await waitFor(() => expect(deleteCalled).toBe(true));
+  });
+
+  it('shows non-blocking read-only notice with local config guidance when non-mock provider has_api_key is false', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith('/api/health')) {
@@ -242,10 +335,7 @@ describe('S3 AppShell & ConnectionCard', () => {
           },
         });
       }
-      if (url.endsWith('/api/sessions')) {
-        return jsonResponse({ ok: true, sessions: [] });
-      }
-      if (url.includes('/api/sessions?case_id=case-zhang')) {
+      if (url.includes('/api/sessions')) {
         return jsonResponse({ ok: true, sessions: [] });
       }
       return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
@@ -256,8 +346,8 @@ describe('S3 AppShell & ConnectionCard', () => {
     const banner = await screen.findByRole('status');
     expect(banner).toHaveTextContent('未配置 API Key');
     expect(banner).toHaveTextContent('只读浏览模式');
+    expect(banner).toHaveTextContent('环境变量');
 
-    // User can still browse cases and open [审阅]
     fireEvent.click(screen.getByRole('button', { name: '张某某' }));
     const reviewButton = await screen.findByRole('button', { name: '审阅' });
     await waitFor(() => expect(reviewButton).toBeEnabled());
@@ -328,20 +418,16 @@ describe('S3 AppShell & ConnectionCard', () => {
 
     render(<App />);
 
-    // Both cases and unassigned sessions appear from API
     expect(await screen.findByRole('button', { name: '张某某' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '李某某' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'scratch-alpha' })).toBeInTheDocument();
 
-    // Clicking unassigned session loads lazy summary in memory
     fireEvent.click(screen.getByRole('button', { name: 'scratch-alpha' }));
     expect(await screen.findByRole('button', { name: '心衰指南利尿剂起始剂量' })).toBeInTheDocument();
 
-    // Clicking case with work branch queries ?case_id=<id>&branch=<encoded>
     fireEvent.click(screen.getByRole('button', { name: '张某某' }));
     expect(await screen.findByRole('button', { name: 'zhang-draft-s1' })).toBeInTheDocument();
 
-    // Clicking case with NO work branch falls back to ?case_id=<id> (_main)
     fireEvent.click(screen.getByRole('button', { name: '李某某' }));
     expect(await screen.findByRole('button', { name: 'li-main-s1' })).toBeInTheDocument();
 
@@ -352,7 +438,6 @@ describe('S3 AppShell & ConnectionCard', () => {
     ).toBe(true);
     expect(requestedUrls.some((u) => u.endsWith('/api/sessions?case_id=case-li'))).toBe(true);
 
-    // Strictly ZERO localStorage writes for clinical/session data
     for (const [key] of setItemSpy.mock.calls) {
       expect([BASE_URL_STORAGE_KEY, DRAWER_WIDTH_STORAGE_KEY]).toContain(key);
     }

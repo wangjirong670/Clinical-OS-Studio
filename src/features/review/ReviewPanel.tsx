@@ -1,9 +1,10 @@
-import { Lock, PencilLine, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Lock, PencilLine, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '../../components/Badge';
 import { DiffViewer, countDiffLines, type DiffViewMode } from '../../components/DiffViewer';
 import { deriveGateState, extractAckBinding } from '../../state/gate';
-import { useActiveThread, useAppDispatch } from '../../state/store';
+import { useActiveThread, useAppDispatch, useAppState } from '../../state/store';
+import { parseThreadKey } from '../../state/types';
 import { getBranchFiles, previewBranch, writeBranchFile } from '../../transport/cases';
 import type {
   BranchFile,
@@ -30,6 +31,10 @@ export interface ReviewPanelProps {
     clinicalKind: ClinicalKind;
     occurredAt: string;
     confirmedBy?: string;
+    confirmedAt: string;
+    verifiedSummary: string;
+    correctsCommit: string | null;
+    sessionRef: string;
     outcome: MergeOutcome;
   }) => Promise<void> | void;
   onRequestClose?: () => void;
@@ -50,6 +55,7 @@ export function ReviewPanel({
   onMergeSucceeded,
   onRequestClose,
 }: ReviewPanelProps) {
+  const appState = useAppState();
   const dispatch = useAppDispatch();
   const activeThread = useActiveThread();
   const threadKeyRef = useRef(activeThread.key);
@@ -67,9 +73,19 @@ export function ReviewPanel({
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const requestSeqRef = useRef(0);
+  const lastAutoFetchedHeadRef = useRef<string | null>(null);
 
   const isWorkingBranch = Boolean(caseId && branchName && branchName !== 'main');
-  const isStreamingOnBranch = activeThread.activeStream !== null;
+
+  // Scan ALL sessions belonging to the same (caseId, branchName), not only the active thread.
+  const isStreamingOnBranch = useMemo(() => {
+    if (!caseId || !branchName) return false;
+    return Object.values(appState.threads).some((thread) => {
+      if (!thread.activeStream) return false;
+      const parsed = parseThreadKey(thread.key);
+      return parsed.kind === 'case' && parsed.caseId === caseId && parsed.branch === branchName;
+    });
+  }, [appState.threads, branchName, caseId]);
 
   const loadPreview = useCallback(async () => {
     if (!caseId || !branchName || branchName === 'main') {
@@ -90,6 +106,7 @@ export function ReviewPanel({
 
       if (seq !== requestSeqRef.current) return;
 
+      lastAutoFetchedHeadRef.current = previewRes.preview.branch_head;
       setMainFiles(mainRes.files);
       setBranchFiles(branchRes.files);
       dispatch({
@@ -111,15 +128,39 @@ export function ReviewPanel({
     if (!open || !isWorkingBranch) {
       setEditingPath(null);
       setConfirmOpen(false);
+      lastAutoFetchedHeadRef.current = null;
       return;
     }
     void loadPreview();
   }, [open, isWorkingBranch, refreshNonce, loadPreview]);
 
   const previewData = activeThread.preview;
+  const currentBranchHead = activeThread.branchHead;
+
+  // Automatically re-fetch preview when branchHead changes while the review drawer is open.
+  useEffect(() => {
+    if (!open || !isWorkingBranch || !currentBranchHead || loading) {
+      return;
+    }
+    const previewHead = previewData?.preview.branch_head ?? null;
+    if (
+      currentBranchHead !== previewHead &&
+      currentBranchHead !== lastAutoFetchedHeadRef.current
+    ) {
+      lastAutoFetchedHeadRef.current = currentBranchHead;
+      void loadPreview();
+    }
+  }, [open, isWorkingBranch, currentBranchHead, previewData, loading, loadPreview]);
+
   const report = previewData ? (previewData.report ?? previewData.preview.verify_report) : null;
   const gate = deriveGateState(report);
   const ackTuple = extractAckBinding(previewData);
+
+  const isPreviewStale = Boolean(
+    previewData &&
+      currentBranchHead &&
+      currentBranchHead !== previewData.preview.branch_head,
+  );
 
   const totals = useMemo(() => {
     if (!previewData) return { files: 0, additions: 0, deletions: 0 };
@@ -128,9 +169,10 @@ export function ReviewPanel({
     let additions = 0;
     let deletions = 0;
     for (const diff of previewData.preview.diffs) {
+      const oldPath = (diff as { old_path?: string }).old_path;
       const counts = countDiffLines(
         diff,
-        mainMap.get(diff.path) ?? '',
+        mainMap.get(oldPath ?? diff.path) ?? '',
         branchMap.get(diff.path) ?? '',
       );
       additions += counts.additions;
@@ -158,19 +200,21 @@ export function ReviewPanel({
           当前处于正式病历（只读）
         </p>
         <p style={{ color: 'var(--ink-muted)' }}>
-          切换到草稿分支并产生修改后，可在此查看确定性三灯核验、逐文件 Diff 并执行「确认·留痕并合入」。
+          切换到草稿分支并产生修改后，可在此查看确定性三灯核验、逐文件差异并执行「确认·留痕并合入」。
         </p>
       </div>
     );
   }
 
   const isPhysicallyLocked =
+    isPreviewStale ||
+    !previewData ||
     gate.state === 'FAIL' ||
     gate.state === 'LOCKED_UNKNOWN' ||
     Boolean(previewData?.preview.has_conflicts) ||
     ackTuple === null;
 
-  const openConfirmDisabled = loading || !previewData || isPhysicallyLocked;
+  const openConfirmDisabled = loading || !previewData || isPreviewStale || isPhysicallyLocked;
 
   const handleSaveDraft = async (filePath: string, content: string) => {
     const targetThreadKey = threadKeyRef.current;
@@ -184,6 +228,7 @@ export function ReviewPanel({
         { path: filePath, content },
         baseUrl,
       );
+      lastAutoFetchedHeadRef.current = saved.new_head_oid;
       dispatch({
         type: 'MARK_DRAFT_SAVED',
         threadKey: targetThreadKey,
@@ -246,9 +291,11 @@ export function ReviewPanel({
               }
             }}
             title={
-              isPhysicallyLocked
-                ? '门禁未通过或存在冲突，已物理锁死合并'
-                : '核对并确认·留痕后合入正式病历'
+              isPreviewStale
+                ? '草稿已有新改动，核验快照已过期，请先重新核验'
+                : isPhysicallyLocked
+                  ? '门禁未通过或存在冲突，已物理锁死合并'
+                  : '核对并确认·留痕后合入正式病历'
             }
             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             style={{
@@ -262,6 +309,33 @@ export function ReviewPanel({
           </button>
         </div>
       </div>
+
+      {isPreviewStale && (
+        <div
+          role="alert"
+          data-testid="stale-preview-warning"
+          className="flex items-center justify-between gap-2 p-3 text-xs leading-relaxed"
+          style={{
+            backgroundColor: 'var(--color-unverified-bg)',
+            border: '1px solid var(--color-unverified-border)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--color-unverified)',
+          }}
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>草稿已有新改动，当前核验快照已过期，已锁定合入。请重新核验后再确认。</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadPreview()}
+            disabled={loading}
+            className="shrink-0 underline underline-offset-2 disabled:opacity-50"
+          >
+            重新核验
+          </button>
+        </div>
+      )}
 
       {error && (
         <div
@@ -288,6 +362,27 @@ export function ReviewPanel({
       {loading && !previewData && (
         <div className="py-8 text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
           正在核验并生成差异预览…
+        </div>
+      )}
+
+      {!loading && !previewData && !error && (
+        <div
+          className="flex items-center justify-between gap-2 p-3 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          <span>尚未获取最新核验结果，请重新核验后继续。</span>
+          <button
+            type="button"
+            onClick={() => void loadPreview()}
+            className="shrink-0 underline underline-offset-2"
+          >
+            重新核验
+          </button>
         </div>
       )}
 
@@ -346,6 +441,7 @@ export function ReviewPanel({
             preview={previewData}
             ackBinding={activeThread.ackBinding}
             isStreamingOnBranch={isStreamingOnBranch}
+            isPreviewStale={isPreviewStale}
             onAckChange={(acknowledged) =>
               dispatch({
                 type: 'SET_ACK_BINDING',
@@ -363,7 +459,17 @@ export function ReviewPanel({
             onRefreshPreview={() => {
               void loadPreview();
             }}
-            onMergeSucceeded={({ subject, clinicalKind, occurredAt, confirmedBy, outcome }) => {
+            onMergeSucceeded={({
+              subject,
+              clinicalKind,
+              occurredAt,
+              confirmedBy,
+              confirmedAt,
+              verifiedSummary,
+              correctsCommit,
+              sessionRef,
+              outcome,
+            }) => {
               setConfirmOpen(false);
               const receiptId = nextReceiptId();
               if (onMergeSucceeded) {
@@ -376,6 +482,10 @@ export function ReviewPanel({
                   clinicalKind,
                   occurredAt,
                   confirmedBy,
+                  confirmedAt,
+                  verifiedSummary,
+                  correctsCommit,
+                  sessionRef,
                   outcome,
                 });
               } else {
@@ -387,6 +497,10 @@ export function ReviewPanel({
                   clinicalKind,
                   occurredAt,
                   confirmedBy,
+                  confirmedAt,
+                  verifiedSummary,
+                  correctsCommit,
+                  sessionRef,
                   mergeCommitOid: outcome.merge_commit_oid,
                   mergedBranchOid: outcome.merged_branch_oid,
                   previousMainOid: outcome.previous_main_oid,

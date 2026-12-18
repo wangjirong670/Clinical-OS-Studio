@@ -1,15 +1,12 @@
-import { parseDiffFromFile } from '@pierre/diffs';
-import {
-  FileDiff,
-  WorkerPoolContextProvider,
-  type FileDiffMetadata,
-} from '@pierre/diffs/react';
-import DiffsWorkerUrl from '@pierre/diffs/worker/worker.js?worker&url';
 import { Columns2, FileCode2, Rows2 } from 'lucide-react';
 import {
   Component,
+  Suspense,
+  lazy,
+  useEffect,
   useMemo,
   useState,
+  type ComponentType,
   type ErrorInfo,
   type ReactNode,
 } from 'react';
@@ -37,6 +34,107 @@ export interface DiffCounts {
   deletions: number;
 }
 
+/**
+ * Fast non-cryptographic content fingerprint (FNV-1a 32-bit + length) so equal-length
+ * edits such as "37.2" -> "38.5" always invalidate @pierre/diffs caches.
+ */
+export function contentFingerprint(content: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < content.length; i += 1) {
+    hash ^= content.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${content.length}:${(hash >>> 0).toString(16)}`;
+}
+
+function splitLinesPreservingEmpty(content: string): string[] {
+  if (content.length === 0) return [];
+  const normalized = content.replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines;
+}
+
+function hasStandardUnifiedPatchHeaders(rawLines: string[]): boolean {
+  return rawLines.some((line) => line.startsWith('@@ ') || /^@@ -\d+/.test(line));
+}
+
+export interface ParsedDiffLine {
+  type: 'add' | 'del' | 'context' | 'hunk';
+  oldLineNo: number | null;
+  newLineNo: number | null;
+  text: string;
+}
+
+/**
+ * Parses backend unified_diff in two modes:
+ * 1) Standard unified patch (contains `@@` hunk headers): skips `diff `, `index `,
+ *    `--- `, `+++ ` ONLY outside a hunk (before the first `@@`), so deleted Markdown
+ *    horizontal rules like `----` inside a hunk are NEVER dropped.
+ * 2) Raw change-line mode (produced by Clinical-OS `render_blob_diff`, no `@@` headers):
+ *    NEVER skips `--- ` or `+++ `; every `+`/`-` line is a real addition/deletion.
+ */
+export function parseUnifiedDiffLines(unifiedDiff: string): ParsedDiffLine[] {
+  const rawLines = unifiedDiff.split(/\r?\n/);
+  if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
+    rawLines.pop();
+  }
+
+  const isStandardPatch = hasStandardUnifiedPatchHeaders(rawLines);
+  const result: ParsedDiffLine[] = [];
+  let inHunk = !isStandardPatch;
+  let oldNo = 1;
+  let newNo = 1;
+
+  for (const raw of rawLines) {
+    if (isStandardPatch && raw.startsWith('@@')) {
+      const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+      if (match) {
+        oldNo = Number(match[1]);
+        newNo = Number(match[2]);
+      }
+      inHunk = true;
+      result.push({ type: 'hunk', oldLineNo: null, newLineNo: null, text: raw });
+      continue;
+    }
+
+    if (isStandardPatch && !inHunk) {
+      // Standard patch metadata header outside any hunk.
+      if (
+        raw.startsWith('diff ') ||
+        raw.startsWith('index ') ||
+        raw.startsWith('--- ') ||
+        raw.startsWith('+++ ') ||
+        raw.startsWith('new file mode ') ||
+        raw.startsWith('deleted file mode ') ||
+        raw.startsWith('old mode ') ||
+        raw.startsWith('new mode ') ||
+        raw.startsWith('similarity index ') ||
+        raw.startsWith('rename from ') ||
+        raw.startsWith('rename to ')
+      ) {
+        continue;
+      }
+    }
+
+    if (raw.startsWith('+')) {
+      result.push({ type: 'add', oldLineNo: null, newLineNo: newNo++, text: raw.slice(1) });
+    } else if (raw.startsWith('-')) {
+      result.push({ type: 'del', oldLineNo: oldNo++, newLineNo: null, text: raw.slice(1) });
+    } else if (raw.startsWith('\\')) {
+      // "\ No newline at end of file" metadata marker in standard patches.
+      continue;
+    } else {
+      const text = raw.startsWith(' ') ? raw.slice(1) : raw;
+      result.push({ type: 'context', oldLineNo: oldNo++, newLineNo: newNo++, text });
+    }
+  }
+
+  return result;
+}
+
 export function countDiffLines(
   diff: PreviewDiffItem,
   oldContent: string,
@@ -48,79 +146,220 @@ export function countDiffLines(
   if (typeof diff.unified_diff === 'string' && diff.unified_diff.length > 0) {
     let additions = 0;
     let deletions = 0;
-    for (const line of diff.unified_diff.split(/\r?\n/)) {
-      if (line.startsWith('+') && !line.startsWith('+++')) {
-        additions += 1;
-      } else if (line.startsWith('-') && !line.startsWith('---')) {
-        deletions += 1;
-      }
+    for (const line of parseUnifiedDiffLines(diff.unified_diff)) {
+      if (line.type === 'add') additions += 1;
+      else if (line.type === 'del') deletions += 1;
     }
     return { additions, deletions };
   }
-  const oldCount = oldContent ? oldContent.split(/\r?\n/).length : 0;
-  const newCount = newContent ? newContent.split(/\r?\n/).length : 0;
+  const oldCount = splitLinesPreservingEmpty(oldContent).length;
+  const newCount = splitLinesPreservingEmpty(newContent).length;
   if (diff.kind === 'added') return { additions: newCount, deletions: 0 };
   if (diff.kind === 'deleted') return { additions: 0, deletions: oldCount };
   return { additions: 0, deletions: 0 };
 }
 
+/**
+ * Verifies whether a naive 2-way comparison of `mainFiles` vs `branchFiles` matches
+ * the backend's authoritative 3-way dry-run merge `unified_diff`.
+ * When `main` has concurrent edits that `branch` did not touch, the 2-way comparison
+ * would falsely show `main`'s new lines as deleted; in that case we MUST fall back to
+ * faithfully rendering the backend `unified_diff`.
+ */
+export function doesTwoWayMatchUnifiedDiff(
+  diff: PreviewDiffItem,
+  oldContent: string,
+  newContent: string,
+): boolean {
+  if (diff.kind === 'added' || diff.kind === 'deleted') {
+    return true;
+  }
+  if (typeof diff.unified_diff !== 'string' || diff.unified_diff.length === 0) {
+    return false;
+  }
+
+  const parsed = parseUnifiedDiffLines(diff.unified_diff);
+  const patchAdds = new Map<string, number>();
+  const patchDels = new Map<string, number>();
+  for (const line of parsed) {
+    if (line.type === 'add') {
+      patchAdds.set(line.text, (patchAdds.get(line.text) ?? 0) + 1);
+    } else if (line.type === 'del') {
+      patchDels.set(line.text, (patchDels.get(line.text) ?? 0) + 1);
+    }
+  }
+
+  const oldLines = splitLinesPreservingEmpty(oldContent);
+  const newLines = splitLinesPreservingEmpty(newContent);
+
+  const oldFreq = new Map<string, number>();
+  for (const l of oldLines) oldFreq.set(l, (oldFreq.get(l) ?? 0) + 1);
+
+  const newFreq = new Map<string, number>();
+  for (const l of newLines) newFreq.set(l, (newFreq.get(l) ?? 0) + 1);
+
+  // Every net line added in 2-way diff must be covered by patchAdds, and net line deleted by patchDels.
+  const allKeys = new Set([...oldFreq.keys(), ...newFreq.keys()]);
+  for (const key of allKeys) {
+    const delta = (newFreq.get(key) ?? 0) - (oldFreq.get(key) ?? 0);
+    const patchDelta = (patchAdds.get(key) ?? 0) - (patchDels.get(key) ?? 0);
+    if (delta !== patchDelta) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function getKindBadge(kind: string): { label: string; color: string } {
   if (kind === 'added') return { label: '新增', color: 'var(--color-pass)' };
   if (kind === 'deleted') return { label: '删除', color: 'var(--color-fail)' };
+  if (kind === 'renamed') return { label: '重命名', color: 'var(--ink-secondary)' };
   return { label: '修改', color: 'var(--ink-secondary)' };
 }
 
-function workerFactory(): Worker {
-  return new Worker(DiffsWorkerUrl, { type: 'module' });
+function resolveDocumentThemeType(): 'light' | 'dark' {
+  if (typeof document === 'undefined') return 'light';
+  const root = document.documentElement;
+  const dataTheme = root.dataset.theme?.toLowerCase();
+  if (dataTheme === 'dark') return 'dark';
+  if (dataTheme === 'light') return 'light';
+  if (root.classList.contains('dark')) return 'dark';
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const scheme = window.getComputedStyle(root).colorScheme?.toLowerCase() ?? '';
+    if (scheme.includes('dark') && !scheme.includes('light')) {
+      return 'dark';
+    }
+  }
+  return 'light';
+}
+
+function useDocumentThemeType(): 'light' | 'dark' {
+  const [themeType, setThemeType] = useState<'light' | 'dark'>(() => resolveDocumentThemeType());
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+      return;
+    }
+    const sync = () => setThemeType(resolveDocumentThemeType());
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'class', 'style'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return themeType;
 }
 
 function canUsePierreWorker(): boolean {
   return typeof window !== 'undefined' && typeof Worker !== 'undefined';
 }
 
-interface FallbackLine {
-  type: 'add' | 'del' | 'context' | 'hunk';
-  oldLineNo: number | null;
-  newLineNo: number | null;
-  text: string;
+interface LazyPierreRendererProps {
+  filePath: string;
+  oldContent: string;
+  newContent: string;
+  viewMode: DiffViewMode;
+  themeType: 'light' | 'dark';
+  fallback: ReactNode;
+}
+
+const HIGHLIGHTER_OPTIONS = {
+  theme: { light: 'github-light', dark: 'github-dark' },
+} as const;
+
+let cachedLazyPierre: ComponentType<LazyPierreRendererProps> | null = null;
+
+function getLazyPierreRenderer(): ComponentType<LazyPierreRendererProps> {
+  if (cachedLazyPierre) return cachedLazyPierre;
+
+  cachedLazyPierre = lazy(async () => {
+    const [diffsMod, reactMod, workerMod] = await Promise.all([
+      import('@pierre/diffs'),
+      import('@pierre/diffs/react'),
+      import('@pierre/diffs/worker/worker.js?worker&url'),
+    ]);
+
+    const { parseDiffFromFile } = diffsMod;
+    const { FileDiff, WorkerPoolContextProvider } = reactMod;
+    const workerUrl = workerMod.default;
+    const poolOptions = {
+      workerFactory: () => new Worker(workerUrl, { type: 'module' }),
+    };
+
+    function PierreDiffInner({
+      filePath,
+      oldContent,
+      newContent,
+      viewMode,
+      themeType,
+      fallback,
+    }: LazyPierreRendererProps) {
+      const fileDiff = useMemo(() => {
+        try {
+          return parseDiffFromFile(
+            {
+              name: filePath,
+              contents: oldContent,
+              cacheKey: `old:${filePath}:${contentFingerprint(oldContent)}`,
+            },
+            {
+              name: filePath,
+              contents: newContent,
+              cacheKey: `new:${filePath}:${contentFingerprint(newContent)}`,
+            },
+          );
+        } catch {
+          return null;
+        }
+      }, [filePath, oldContent, newContent]);
+
+      if (!fileDiff) {
+        return <>{fallback}</>;
+      }
+
+      return (
+        <div className="paper-diff-host">
+          <DiffErrorBoundary fallback={fallback}>
+            <WorkerPoolContextProvider
+              poolOptions={poolOptions}
+              highlighterOptions={HIGHLIGHTER_OPTIONS}
+            >
+              <FileDiff
+                fileDiff={fileDiff}
+                options={{
+                  diffStyle: viewMode,
+                  themeType,
+                  overflow: 'wrap',
+                  disableFileHeader: true,
+                }}
+              />
+            </WorkerPoolContextProvider>
+          </DiffErrorBoundary>
+        </div>
+      );
+    }
+
+    return { default: PierreDiffInner };
+  });
+
+  return cachedLazyPierre;
 }
 
 function buildFallbackLines(
   diff: PreviewDiffItem,
   oldContent: string,
   newContent: string,
-): FallbackLine[] {
-  if (typeof diff.unified_diff === 'string' && diff.unified_diff.trim().length > 0) {
-    const rawLines = diff.unified_diff.split(/\r?\n/);
-    // Trim trailing empty line caused by trailing newline
-    if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
-      rawLines.pop();
-    }
-    const result: FallbackLine[] = [];
-    let oldNo = 1;
-    let newNo = 1;
-    for (const raw of rawLines) {
-      if (raw.startsWith('@@')) {
-        const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-        if (match) {
-          oldNo = Number(match[1]);
-          newNo = Number(match[2]);
-        }
-        result.push({ type: 'hunk', oldLineNo: null, newLineNo: null, text: raw });
-      } else if (raw.startsWith('+') && !raw.startsWith('+++')) {
-        result.push({ type: 'add', oldLineNo: null, newLineNo: newNo++, text: raw.slice(1) });
-      } else if (raw.startsWith('-') && !raw.startsWith('---')) {
-        result.push({ type: 'del', oldLineNo: oldNo++, newLineNo: null, text: raw.slice(1) });
-      } else {
-        const text = raw.startsWith(' ') ? raw.slice(1) : raw;
-        result.push({ type: 'context', oldLineNo: oldNo++, newLineNo: newNo++, text });
-      }
-    }
-    return result;
+): ParsedDiffLine[] {
+  if (typeof diff.unified_diff === 'string' && diff.unified_diff.length > 0) {
+    return parseUnifiedDiffLines(diff.unified_diff);
   }
 
   if (diff.kind === 'added') {
-    return newContent.split(/\r?\n/).map((text, idx) => ({
+    return splitLinesPreservingEmpty(newContent).map((text, idx) => ({
       type: 'add',
       oldLineNo: null,
       newLineNo: idx + 1,
@@ -129,7 +368,7 @@ function buildFallbackLines(
   }
 
   if (diff.kind === 'deleted') {
-    return oldContent.split(/\r?\n/).map((text, idx) => ({
+    return splitLinesPreservingEmpty(oldContent).map((text, idx) => ({
       type: 'del',
       oldLineNo: idx + 1,
       newLineNo: null,
@@ -144,7 +383,7 @@ function FallbackDiffTable({
   lines,
   viewMode,
 }: {
-  lines: FallbackLine[];
+  lines: ParsedDiffLine[];
   viewMode: DiffViewMode;
 }) {
   if (lines.length === 0) {
@@ -327,6 +566,7 @@ function SingleFileDiffCard({
   newContent,
   viewMode,
   usePierre,
+  themeType,
   isEditing,
   fileActions,
   inlineEditor,
@@ -336,6 +576,7 @@ function SingleFileDiffCard({
   newContent: string;
   viewMode: DiffViewMode;
   usePierre: boolean;
+  themeType: 'light' | 'dark';
   isEditing: boolean;
   fileActions?: ReactNode;
   inlineEditor?: ReactNode;
@@ -361,25 +602,21 @@ function SingleFileDiffCard({
     [diff, oldContent, newContent],
   );
 
-  const pierreDiff = useMemo<FileDiffMetadata | null>(() => {
-    if (!usePierre || diff.is_binary || isLargeFile) return null;
-    try {
-      return parseDiffFromFile(
-        {
-          name: diff.path,
-          contents: diff.kind === 'added' ? '' : oldContent,
-          cacheKey: `old:${diff.path}:${oldContent.length}`,
-        },
-        {
-          name: diff.path,
-          contents: diff.kind === 'deleted' ? '' : newContent,
-          cacheKey: `new:${diff.path}:${newContent.length}`,
-        },
-      );
-    } catch {
-      return null;
-    }
-  }, [diff.kind, diff.is_binary, diff.path, isLargeFile, newContent, oldContent, usePierre]);
+  const twoWayMatchesBackend = useMemo(
+    () => doesTwoWayMatchUnifiedDiff(diff, oldContent, newContent),
+    [diff, oldContent, newContent],
+  );
+
+  const canRenderWithPierre =
+    usePierre && !diff.is_binary && !isLargeFile && twoWayMatchesBackend;
+
+  const fallbackTable = <FallbackDiffTable lines={fallbackLines} viewMode={viewMode} />;
+  const LazyPierre = canRenderWithPierre ? getLazyPierreRenderer() : null;
+
+  const oldForPierre = diff.kind === 'added' ? '' : oldContent;
+  const newForPierre = diff.kind === 'deleted' ? '' : newContent;
+
+  const oldPath = (diff as { old_path?: string }).old_path;
 
   return (
     <section
@@ -404,7 +641,7 @@ function SingleFileDiffCard({
             className="truncate text-xs font-medium"
             style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink-primary)' }}
           >
-            {diff.path}
+            {oldPath ? `${oldPath} → ${diff.path}` : diff.path}
           </span>
           <span
             className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
@@ -432,7 +669,7 @@ function SingleFileDiffCard({
         inlineEditor
       ) : diff.is_binary ? (
         <div className="px-3.5 py-3 text-xs" style={{ color: 'var(--ink-muted)' }}>
-          二进制文件 · 不支持文本 Diff 预览
+          二进制文件 · 不支持文本差异预览
         </div>
       ) : isLargeFile && !expandLarge ? (
         <div className="flex items-center justify-between gap-3 px-3.5 py-3 text-xs">
@@ -470,24 +707,34 @@ function SingleFileDiffCard({
             </div>
           )}
         </div>
-      ) : pierreDiff ? (
-        <div className="paper-diff-host">
-          <DiffErrorBoundary
-            fallback={<FallbackDiffTable lines={fallbackLines} viewMode={viewMode} />}
-          >
-            <FileDiff
-              fileDiff={pierreDiff}
-              options={{
-                diffStyle: viewMode,
-                themeType: 'light',
-                overflow: 'wrap',
-                disableFileHeader: true,
-              }}
-            />
-          </DiffErrorBoundary>
-        </div>
+      ) : LazyPierre ? (
+        <Suspense fallback={fallbackTable}>
+          <LazyPierre
+            filePath={diff.path}
+            oldContent={oldForPierre}
+            newContent={newForPierre}
+            viewMode={viewMode}
+            themeType={themeType}
+            fallback={fallbackTable}
+          />
+        </Suspense>
       ) : (
-        <FallbackDiffTable lines={fallbackLines} viewMode={viewMode} />
+        <div>
+          {!twoWayMatchesBackend && diff.unified_diff && (
+            <div
+              data-testid="three-way-merge-diff-note"
+              className="px-3 py-1.5 text-[11px]"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderBottom: '1px solid var(--border-subtle)',
+                color: 'var(--ink-muted)',
+              }}
+            >
+              正式病历另有并行更新，已按试合并结果忠实展示本次改动。
+            </div>
+          )}
+          {fallbackTable}
+        </div>
       )}
     </section>
   );
@@ -513,8 +760,9 @@ export function DiffViewer({
   );
 
   const usePierre = canUsePierreWorker();
+  const themeType = useDocumentThemeType();
 
-  const content = (
+  return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
@@ -571,12 +819,13 @@ export function DiffViewer({
             color: 'var(--ink-muted)',
           }}
         >
-          当前草稿分支相对正式病历暂无文件变动。
+          当前草稿相对正式病历暂无文件变动。
         </div>
       ) : (
         <div className="space-y-3">
           {diffs.map((diff) => {
-            const oldContent = mainMap.get(diff.path) ?? '';
+            const oldPath = (diff as { old_path?: string }).old_path;
+            const oldContent = mainMap.get(oldPath ?? diff.path) ?? '';
             const newContent = branchMap.get(diff.path) ?? '';
             const isEditing = editingPath === diff.path;
             return (
@@ -587,6 +836,7 @@ export function DiffViewer({
                 newContent={newContent}
                 viewMode={viewMode}
                 usePierre={usePierre}
+                themeType={themeType}
                 isEditing={isEditing}
                 fileActions={renderFileActions?.(diff, newContent)}
                 inlineEditor={isEditing ? renderInlineEditor?.(diff, newContent) : undefined}
@@ -596,18 +846,5 @@ export function DiffViewer({
         </div>
       )}
     </div>
-  );
-
-  if (!usePierre) {
-    return content;
-  }
-
-  return (
-    <WorkerPoolContextProvider
-      poolOptions={{ workerFactory }}
-      highlighterOptions={{ theme: { light: 'github-light', dark: 'github-dark' } }}
-    >
-      {content}
-    </WorkerPoolContextProvider>
   );
 }

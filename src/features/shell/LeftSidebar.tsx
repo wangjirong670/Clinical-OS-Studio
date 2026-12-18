@@ -28,6 +28,7 @@ export interface LeftSidebarProps {
   health: HealthResponse | null;
   getSessionSummary: (sessionId: string, caseId?: string, branch?: string) => string | null;
   onStartNewSession: () => void;
+  onStartNewDraftInCase?: (caseId: string) => void;
   onSelectCase: (caseId: string) => void;
   onCreateCase: (name: string) => Promise<{ ok: boolean; error?: string }>;
   onSelectSession: (sessionId: string, scope?: { caseId: string; branch: string }) => void;
@@ -49,6 +50,7 @@ export function LeftSidebar({
   health,
   getSessionSummary,
   onStartNewSession,
+  onStartNewDraftInCase,
   onSelectCase,
   onCreateCase,
   onSelectSession,
@@ -114,7 +116,7 @@ export function LeftSidebar({
 
   const insecureHttp = isInsecureRemoteHttp(draftUrl);
   const modelLabel = health?.model_display_name || health?.model || '未连接';
-  const providerLabel = health?.provider || 'offline';
+  const providerLabel = health?.provider || '未连接';
 
   return (
     <aside
@@ -283,6 +285,21 @@ export function LeftSidebar({
 
                     {isActive && activeBranch && (
                       <div className="mt-0.5 space-y-0.5 pl-6 pr-1">
+                        {onStartNewDraftInCase && (
+                          <button
+                            type="button"
+                            onClick={() => onStartNewDraftInCase(item.case_id)}
+                            className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                            style={{
+                              borderRadius: 'var(--radius-sm)',
+                              color: 'var(--ink-secondary)',
+                            }}
+                          >
+                            <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>开新草稿对话</span>
+                          </button>
+                        )}
+
                         {loadingCase ? (
                           <p
                             className="px-2 py-1 text-[11px]"
@@ -295,7 +312,7 @@ export function LeftSidebar({
                             className="px-2 py-1 text-[11px]"
                             style={{ color: 'var(--ink-muted)' }}
                           >
-                            当前分支暂无会话
+                            当前草稿暂无会话
                           </p>
                         ) : (
                           branchSessions.map((sid) => {
@@ -379,7 +396,7 @@ export function LeftSidebar({
         </section>
       </div>
 
-      {/* Bottom hairline + minimal connection status capsule ONLY */}
+      {/* Bottom hairline + minimal neutral connection status capsule */}
       <div
         ref={popoverRef}
         className="relative shrink-0 px-2.5 py-2.5"
@@ -400,12 +417,17 @@ export function LeftSidebar({
         >
           <span className="flex min-w-0 items-center gap-2">
             <span
+              data-testid="sidebar-connection-dot"
               className="h-2 w-2 shrink-0 rounded-full"
               style={{
                 backgroundColor:
                   connectionStatus === 'online'
-                    ? 'var(--color-pass)'
-                    : 'var(--color-fail)',
+                    ? 'var(--ink-secondary)'
+                    : 'var(--ink-muted)',
+                border:
+                  connectionStatus === 'online'
+                    ? 'none'
+                    : '1px solid var(--ink-muted)',
               }}
               aria-hidden="true"
             />
@@ -440,7 +462,7 @@ export function LeftSidebar({
                   className="block text-xs font-medium"
                   style={{ color: 'var(--ink-secondary)' }}
                 >
-                  服务地址 (Base URL)
+                  服务地址
                 </label>
                 <input
                   id="sidebar-base-url"

@@ -20,12 +20,30 @@ function formatCheckKindLabel(kind: string): string {
   }
 }
 
-function ContextExcerptBlock({ excerpt }: { excerpt: string }) {
+function ContextExcerptBlock({
+  excerpt,
+  status,
+}: {
+  excerpt: string;
+  status: CheckResult['status'];
+}) {
   const lines = excerpt.split(/\r?\n/);
+  const anchorColor =
+    status === 'FAIL'
+      ? 'var(--color-fail)'
+      : status === 'UNVERIFIED'
+        ? 'var(--color-unverified)'
+        : 'var(--color-pass)';
+  const anchorBg =
+    status === 'FAIL'
+      ? 'var(--color-fail-bg)'
+      : status === 'UNVERIFIED'
+        ? 'var(--color-unverified-bg)'
+        : 'var(--diff-anchor-bg)';
 
   return (
     <div
-      data-testid="pass-context-excerpt"
+      data-testid={status === 'PASS' ? 'pass-context-excerpt' : 'check-context-excerpt'}
       className="mt-2 overflow-x-auto py-1.5 text-[11px] leading-relaxed tabular-nums"
       style={{
         backgroundColor: 'var(--bg-surface)',
@@ -42,10 +60,10 @@ function ContextExcerptBlock({ excerpt }: { excerpt: string }) {
             data-anchor-line={isAnchor ? 'true' : undefined}
             className="whitespace-pre px-2.5 py-0.5"
             style={{
-              backgroundColor: isAnchor ? 'var(--diff-anchor-bg)' : 'transparent',
-              color: isAnchor ? 'var(--color-pass)' : 'var(--ink-secondary)',
+              backgroundColor: isAnchor ? anchorBg : 'transparent',
+              color: isAnchor ? anchorColor : 'var(--ink-secondary)',
               fontWeight: isAnchor ? 600 : 400,
-              borderLeft: isAnchor ? '2px solid var(--color-pass)' : '2px solid transparent',
+              borderLeft: isAnchor ? `2px solid ${anchorColor}` : '2px solid transparent',
             }}
           >
             {line}
@@ -111,9 +129,9 @@ function CheckResultCard({ item }: { item: CheckResult }) {
         {item.detail}
       </p>
 
-      {/* Anti-green-light-blindness: PASS verify_quote context_excerpt MUST be expanded by default */}
-      {item.status === 'PASS' && item.context_excerpt && (
-        <ContextExcerptBlock excerpt={item.context_excerpt} />
+      {/* Anti-green-light-blindness: always expand context_excerpt whenever present */}
+      {item.context_excerpt && item.context_excerpt.trim().length > 0 && (
+        <ContextExcerptBlock excerpt={item.context_excerpt} status={item.status} />
       )}
     </div>
   );
@@ -142,7 +160,7 @@ export function VerifyReportPanel({ preview, report }: VerifyReportPanelProps) {
         >
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <div className="space-y-1">
-            <p className="font-medium">检测到分支合并冲突</p>
+            <p className="font-medium">检测到合并冲突</p>
             {preview.conflict_paths.length > 0 && (
               <p style={{ fontFamily: 'var(--font-mono)' }}>
                 {preview.conflict_paths.join(', ')}
@@ -213,12 +231,12 @@ export function VerifyReportPanel({ preview, report }: VerifyReportPanelProps) {
             <p className="font-medium">存在待核验或过期项，不可静默放行</p>
             {report?.claims_stale && (
               <p>
-                草稿分支内容已变动，既有校验主张已过期（claims_stale），合入前需重新核验或由医生知情确认。
+                草稿已有新改动，核验快照已过期，合入前请重新核验或由医生知情确认。
               </p>
             )}
             {(report?.unverified_count ?? 0) > 0 && (
               <p className="tabular-nums">
-                未核验 {report?.unverified_count} 项（如缺失只读真源或文件哈希发生变更）。
+                未核验 {report?.unverified_count} 项（如缺失只读真源或文件校验摘要发生变动）。
               </p>
             )}
           </div>
@@ -242,7 +260,7 @@ export function VerifyReportPanel({ preview, report }: VerifyReportPanelProps) {
             <p className="font-medium" style={{ color: 'var(--ink-primary)' }}>
               纯临床记录（无机器校验项）
             </p>
-            <p>不含机器引文/算式校验项，属纯临床记录，确认时免额外勾选。</p>
+            <p>不含机器引文或算式校验项，属纯临床记录，确认时免额外勾选。</p>
           </div>
         </div>
       )}

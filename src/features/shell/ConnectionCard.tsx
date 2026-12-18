@@ -1,5 +1,6 @@
 import { AlertTriangle, RefreshCw, Terminal, WifiOff } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { getBrandingConfig } from '../../config/branding';
 import { DEFAULT_BASE_URL, isInsecureRemoteHttp } from '../../config/connection';
 import type { ConnectionErrorInfo } from './useWorkspaceController';
 
@@ -17,6 +18,7 @@ export function ConnectionCard({
   onReconnect,
 }: ConnectionCardProps) {
   const [draftUrl, setDraftUrl] = useState(baseUrl);
+  const branding = getBrandingConfig();
 
   useEffect(() => {
     setDraftUrl(baseUrl);
@@ -25,7 +27,7 @@ export function ConnectionCard({
   const insecureHttp = isInsecureRemoteHttp(draftUrl);
   const title = errorInfo?.isIncompatible
     ? '后端接口版本不兼容'
-    : '尚未连接到 Clinical-OS 服务';
+    : branding.connectionTitle;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -63,12 +65,11 @@ export function ConnectionCard({
           </div>
           <div className="min-w-0 space-y-1">
             <p className="text-xs tracking-wide" style={{ color: 'var(--ink-muted)' }}>
-              Clinical-OS Studio
+              {branding.appName}
             </p>
             <h1 className="text-lg font-medium">{title}</h1>
             <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-              {errorInfo?.message ??
-                '请确认本机或远端 clinical-os 服务已启动，或调整服务地址后重新连接。'}
+              {errorInfo?.message ?? branding.connectionSubtitle}
             </p>
           </div>
         </div>
@@ -80,7 +81,7 @@ export function ConnectionCard({
               className="block text-xs font-medium"
               style={{ color: 'var(--ink-secondary)' }}
             >
-              服务地址 (Base URL)
+              服务地址
             </label>
             <input
               id="connection-base-url"
@@ -112,7 +113,7 @@ export function ConnectionCard({
             >
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
-                安全提醒：当前填写了非本机明文 http:// 地址，临床病历与 Provider Key
+                安全提醒：当前填写了非本机明文 http:// 地址，临床病历与模型密钥
                 在网络传输中可能暴露，建议改用 https:// 或仅限受信任内网。
               </span>
             </div>
