@@ -13,15 +13,20 @@
   --ink-muted: #6B6661;
   --border-hairline: rgba(24, 23, 21, 0.09);
   --border-subtle: rgba(24, 23, 21, 0.06);
+  --bg-scrim: rgba(24, 23, 21, 0.18);
   --shadow-composer: 0 2px 12px rgba(24, 23, 21, 0.06), 0 1px 2px rgba(24, 23, 21, 0.04);
+  --shadow-popover: 0 10px 28px rgba(24, 23, 21, 0.09), 0 2px 6px rgba(24, 23, 21, 0.05);
 
   /* Clinical 3-lights + red correction (ONLY strong semantic colors) */
   --color-pass: #166534;
   --color-pass-bg: rgba(22, 101, 52, 0.08);
+  --color-pass-border: rgba(22, 101, 52, 0.22);
   --color-unverified: #9A5B00;
   --color-unverified-bg: rgba(154, 91, 0, 0.09);
+  --color-unverified-border: rgba(154, 91, 0, 0.24);
   --color-fail: #B91C1C;
   --color-fail-bg: rgba(185, 28, 28, 0.08);
+  --color-fail-border: rgba(185, 28, 28, 0.22);
   --color-correction: #B91C1C;
   --color-pure: #57534E;
   --color-pure-bg: rgba(87, 83, 78, 0.08);
