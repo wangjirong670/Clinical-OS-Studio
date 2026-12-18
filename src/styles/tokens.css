@@ -58,3 +58,11 @@
   --sidebar-width: 220px;
   --reader-max-width: 740px;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-normal: 0ms;
+    --dur-slow: 0ms;
+  }
+}
