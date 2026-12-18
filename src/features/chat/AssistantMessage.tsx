@@ -37,19 +37,34 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   p: (props: ComponentPropsWithoutRef<'p'>) => (
     <p
-      className="my-2 text-sm leading-relaxed first:mt-0 last:mb-0"
-      style={{ color: 'var(--ink-primary)' }}
+      className="my-2 first:mt-0 last:mb-0"
+      style={{
+        color: 'var(--ink-primary)',
+        fontSize: 'var(--font-size-ui)',
+        lineHeight: 'var(--line-height-ui)',
+      }}
       {...props}
     />
   ),
   ul: (props: ComponentPropsWithoutRef<'ul'>) => (
-    <ul className="my-2 list-disc space-y-1 pl-5 text-sm leading-relaxed" {...props} />
+    <ul
+      className="my-2 list-disc space-y-1 pl-5"
+      style={{ fontSize: 'var(--font-size-ui)', lineHeight: 'var(--line-height-ui)' }}
+      {...props}
+    />
   ),
   ol: (props: ComponentPropsWithoutRef<'ol'>) => (
-    <ol className="my-2 list-decimal space-y-1 pl-5 text-sm leading-relaxed" {...props} />
+    <ol
+      className="my-2 list-decimal space-y-1 pl-5"
+      style={{ fontSize: 'var(--font-size-ui)', lineHeight: 'var(--line-height-ui)' }}
+      {...props}
+    />
   ),
   li: (props: ComponentPropsWithoutRef<'li'>) => (
-    <li className="leading-relaxed" style={{ color: 'var(--ink-primary)' }} {...props} />
+    <li
+      style={{ color: 'var(--ink-primary)', lineHeight: 'var(--line-height-ui)' }}
+      {...props}
+    />
   ),
   blockquote: (props: ComponentPropsWithoutRef<'blockquote'>) => (
     <blockquote

@@ -181,18 +181,24 @@ export function ChatStream({
               )}
             </section>
           ) : (
-            <div className="space-y-7 py-4">
+            <div
+              className="flex flex-col"
+              style={{ gap: 'var(--space-chat-turn-gap)', paddingBlock: 'var(--space-section-gap)' }}
+            >
               {messages.map((msg) => {
                 if (msg.kind === 'user') {
                   return (
                     <div key={msg.id} className="flex justify-end">
                       <div
-                        className="max-w-[85%] space-y-2 px-4 py-2.5 text-sm leading-relaxed"
+                        className="max-w-[85%] space-y-2"
                         style={{
                           backgroundColor: 'var(--bg-elevated)',
                           border: '1px solid var(--border-subtle)',
                           borderRadius: 'var(--radius-md)',
                           color: 'var(--ink-primary)',
+                          padding: 'var(--space-row-gap) var(--space-card-pad)',
+                          fontSize: 'var(--font-size-ui)',
+                          lineHeight: 'var(--line-height-ui)',
                         }}
                       >
                         {msg.attachments && msg.attachments.length > 0 && (

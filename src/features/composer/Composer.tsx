@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { ContextRing } from '../../components/ContextRing';
+import { getPolicyConfig, type ComposerSkillChip } from '../../config/policy';
 import type { BranchInfo } from '../../transport/types';
 import { AttachmentStrip } from './AttachmentStrip';
 import { CompletionPopover } from './CompletionPopover';
@@ -508,9 +509,57 @@ export function Composer({
     (composer.draft.trim().length > 0 || composer.readyAttachmentCount > 0);
 
   const visibleError = dropError ?? composer.actionError;
+  const skillChips: ComposerSkillChip[] = getPolicyConfig().composerSkillChips;
+
+  const insertSkillChip = (chip: ComposerSkillChip) => {
+    if (disabledReadOnly) return;
+    const rawCmd = chip.command.trim();
+    if (!rawCmd) return;
+    const token = rawCmd.startsWith('/') ? rawCmd : `/${rawCmd}`;
+    const existing = composer.draft;
+    const nextDraft = existing.trim().length === 0 ? `${token} ` : `${token} ${existing}`;
+    composer.setDraft(nextDraft);
+    const nextCursor = `${token} `.length;
+    setCursorPos(nextCursor);
+    setDismissedKey(null);
+    queueMicrotask(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        if (typeof el.setSelectionRange === 'function') {
+          el.setSelectionRange(nextCursor, nextCursor);
+        }
+      }
+    });
+  };
 
   return (
     <div className="mx-auto w-full max-w-[var(--reader-max-width)]">
+      {skillChips.length > 0 && (
+        <div
+          aria-label="快捷技能"
+          className="mb-2 flex flex-wrap items-center gap-1.5"
+        >
+          {skillChips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              disabled={disabledReadOnly}
+              title={chip.description || chip.command}
+              onClick={() => insertSkillChip(chip)}
+              className="rounded-full px-2.5 py-1 text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--ink-secondary)',
+              }}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {(visibleError || attachmentBlockingReason) && (
         <div
           role="alert"
@@ -567,7 +616,7 @@ export function Composer({
         onDragLeave={handleDragLeave}
         onDrop={(e) => void handleDrop(e)}
         data-dragging={isDraggingOver ? 'true' : 'false'}
-        className="px-3.5 pb-2.5 pt-3 transition-colors"
+        className="transition-colors"
         style={{
           backgroundColor: isDraggingOver ? 'var(--bg-surface)' : 'var(--surface-composer)',
           border: isDraggingOver
@@ -575,6 +624,7 @@ export function Composer({
             : '1px solid var(--border-hairline)',
           borderRadius: 'var(--radius-lg)',
           boxShadow: 'var(--shadow-composer)',
+          padding: 'var(--space-composer-pad-y) var(--space-composer-pad-x)',
         }}
       >
         <AttachmentStrip
@@ -616,10 +666,12 @@ export function Composer({
               ? '只读模式：配置 API Key 后可发送消息'
               : '输入临床问题或诊疗记录，@ 引用路径，/ 调用技能，可贴图或拖入文件'
           }
-          className="w-full resize-none bg-transparent text-sm leading-relaxed outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full resize-none bg-transparent outline-none disabled:cursor-not-allowed disabled:opacity-60"
           style={{
             color: 'var(--ink-primary)',
             maxHeight: `${MAX_TEXTAREA_HEIGHT_PX}px`,
+            fontSize: 'var(--font-size-ui)',
+            lineHeight: 'var(--line-height-ui)',
           }}
         />
 

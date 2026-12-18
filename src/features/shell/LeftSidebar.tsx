@@ -1,14 +1,18 @@
 import {
   AlertTriangle,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   FolderOpen,
   MessageSquarePlus,
   PanelLeftClose,
   Plus,
+  Puzzle,
   RefreshCw,
+  Settings,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { getBrandingConfig } from '../../config/branding';
 import { DEFAULT_BASE_URL, isInsecureRemoteHttp } from '../../config/connection';
 import type { CaseSummary, HealthResponse } from '../../transport/types';
 import type { ConnectionStatus } from './useWorkspaceController';
@@ -33,6 +37,9 @@ export interface LeftSidebarProps {
   onCreateCase: (name: string) => Promise<{ ok: boolean; error?: string }>;
   onSelectSession: (sessionId: string, scope?: { caseId: string; branch: string }) => void;
   onReconnect: (nextUrl: string) => void;
+  onOpenSourcesMounts?: () => void;
+  onOpenPlugins?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export function LeftSidebar({
@@ -55,7 +62,11 @@ export function LeftSidebar({
   onCreateCase,
   onSelectSession,
   onReconnect,
+  onOpenSourcesMounts,
+  onOpenPlugins,
+  onOpenSettings,
 }: LeftSidebarProps) {
+  const branding = getBrandingConfig();
   const [creatingCase, setCreatingCase] = useState(false);
   const [newCaseName, setNewCaseName] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
@@ -128,22 +139,26 @@ export function LeftSidebar({
         borderRight: '1px solid var(--border-subtle)',
       }}
     >
-      {/* Top action bar */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-1.5 px-3">
-        <button
-          type="button"
-          onClick={onStartNewSession}
-          className="flex flex-1 items-center gap-2 px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-          style={{
-            backgroundColor: 'var(--bg-elevated)',
-            border: '1px solid var(--border-hairline)',
-            borderRadius: 'var(--radius-sm)',
-            color: 'var(--ink-primary)',
-          }}
+      {/* Top brand logo slot + collapse button */}
+      <div
+        className="flex shrink-0 items-center justify-between gap-2 px-3"
+        style={{ height: 'var(--topbar-height)' }}
+      >
+        <div
+          data-slot="sidebar-logo"
+          aria-label={branding.appName}
+          className="flex min-w-0 flex-1 items-center gap-2"
         >
-          <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>+ 新会话</span>
-        </button>
+          {branding.logoUrl ? (
+            <img
+              src={branding.logoUrl}
+              alt={branding.appName}
+              className="h-6 max-w-[132px] object-contain"
+            />
+          ) : (
+            <div className="h-6 w-24 shrink-0" aria-hidden="true" />
+          )}
+        </div>
 
         <button
           type="button"
@@ -156,8 +171,72 @@ export function LeftSidebar({
         </button>
       </div>
 
+      {/* Primary actions: new session + knowledge base + plugins */}
+      <div className="flex shrink-0 flex-col gap-1 px-2.5 pb-2">
+        <button
+          type="button"
+          onClick={onStartNewSession}
+          className="flex w-full items-center gap-2 px-2.5 font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-hairline)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--ink-primary)',
+            paddingBlock: 'var(--space-sidebar-row-y)',
+            fontSize: 'var(--font-size-sidebar)',
+          }}
+        >
+          <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>+ 新会话</span>
+        </button>
+
+        {(onOpenSourcesMounts || onOpenPlugins) && (
+          <nav aria-label="工作台快捷入口" className="flex flex-col gap-0.5 pt-0.5">
+            {onOpenSourcesMounts && (
+              <button
+                type="button"
+                onClick={onOpenSourcesMounts}
+                aria-label="知识库"
+                title="知识库挂载"
+                className="flex w-full items-center gap-2 px-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--ink-secondary)',
+                  paddingBlock: 'var(--space-sidebar-row-y)',
+                  fontSize: 'var(--font-size-sidebar)',
+                }}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>知识库</span>
+              </button>
+            )}
+            {onOpenPlugins && (
+              <button
+                type="button"
+                onClick={onOpenPlugins}
+                aria-label="插件"
+                title="插件与技能（只读）"
+                className="flex w-full items-center gap-2 px-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--ink-secondary)',
+                  paddingBlock: 'var(--space-sidebar-row-y)',
+                  fontSize: 'var(--font-size-sidebar)',
+                }}
+              >
+                <Puzzle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>插件</span>
+              </button>
+            )}
+          </nav>
+        )}
+      </div>
+
       {/* Scrollable workspace sections */}
-      <div className="flex-1 space-y-5 overflow-y-auto px-2.5 py-2">
+      <div
+        className="flex flex-1 flex-col overflow-y-auto px-2.5"
+        style={{ gap: 'var(--space-section-gap)', paddingBlock: 'var(--space-row-gap)' }}
+      >
         {/* Cases section */}
         <section aria-label="病例工作区">
           <div className="mb-1 flex items-center justify-between px-1.5">
@@ -254,12 +333,14 @@ export function LeftSidebar({
                     <button
                       type="button"
                       onClick={() => onSelectCase(item.case_id)}
-                      className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                      className="flex w-full items-center gap-1.5 px-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
                       style={{
                         backgroundColor: isActive ? 'var(--bg-selection)' : 'transparent',
                         borderRadius: 'var(--radius-sm)',
                         color: 'var(--ink-primary)',
                         fontWeight: isActive ? 500 : 400,
+                        paddingBlock: 'var(--space-sidebar-row-y)',
+                        fontSize: 'var(--font-size-sidebar)',
                       }}
                     >
                       {isActive ? (
@@ -378,11 +459,13 @@ export function LeftSidebar({
                     <button
                       type="button"
                       onClick={() => onSelectSession(sid)}
-                      className="block w-full truncate px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                      className="block w-full truncate px-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
                       style={{
                         backgroundColor: selected ? 'var(--bg-selection)' : 'transparent',
                         borderRadius: 'var(--radius-sm)',
                         color: selected ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                        paddingBlock: 'var(--space-sidebar-row-y)',
+                        fontSize: 'var(--font-size-sidebar)',
                       }}
                       title={sid}
                     >
@@ -396,11 +479,14 @@ export function LeftSidebar({
         </section>
       </div>
 
-      {/* Bottom hairline + minimal neutral connection status capsule */}
+      {/* Bottom hairline + neutral connection capsule & settings entry */}
       <div
         ref={popoverRef}
-        className="relative shrink-0 px-2.5 py-2.5"
-        style={{ borderTop: '1px solid var(--border-hairline)' }}
+        className="relative flex shrink-0 items-center gap-1.5 px-2.5"
+        style={{
+          borderTop: '1px solid var(--border-hairline)',
+          paddingBlock: 'var(--space-row-gap)',
+        }}
       >
         <button
           type="button"
@@ -408,7 +494,7 @@ export function LeftSidebar({
           aria-expanded={connPopoverOpen}
           aria-haspopup="dialog"
           aria-label="连接状态与服务地址"
-          className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+          className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
           style={{
             backgroundColor: 'var(--bg-elevated)',
             border: '1px solid var(--border-subtle)',
@@ -442,6 +528,24 @@ export function LeftSidebar({
             {providerLabel}
           </span>
         </button>
+
+        {onOpenSettings && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="设置"
+            title="设置"
+            className="flex h-8 w-8 shrink-0 items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--ink-secondary)',
+            }}
+          >
+            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
 
         {connPopoverOpen && (
           <div

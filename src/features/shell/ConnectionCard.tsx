@@ -2,6 +2,8 @@ import { AlertTriangle, RefreshCw, Terminal, WifiOff } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { getBrandingConfig } from '../../config/branding';
 import { DEFAULT_BASE_URL, isInsecureRemoteHttp } from '../../config/connection';
+import type { ProviderConfig } from '../../transport/types';
+import { ProviderSetupCard } from '../infra/ProviderSetupCard';
 import type { ConnectionErrorInfo } from './useWorkspaceController';
 
 export interface ConnectionCardProps {
@@ -9,6 +11,12 @@ export interface ConnectionCardProps {
   errorInfo: ConnectionErrorInfo | null;
   connecting?: boolean;
   onReconnect: (nextUrl: string) => void;
+  /** When backend is online but non-mock provider has no API key configured. */
+  showProviderSetup?: boolean;
+  providerConfig?: ProviderConfig | null;
+  providerConfigLocked?: boolean;
+  onProviderSaved?: () => Promise<void> | void;
+  onOpenSourcesMounts?: () => void;
 }
 
 export function ConnectionCard({
@@ -16,6 +24,11 @@ export function ConnectionCard({
   errorInfo,
   connecting = false,
   onReconnect,
+  showProviderSetup = false,
+  providerConfig = null,
+  providerConfigLocked = false,
+  onProviderSaved,
+  onOpenSourcesMounts,
 }: ConnectionCardProps) {
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const branding = getBrandingConfig();
@@ -23,6 +36,23 @@ export function ConnectionCard({
   useEffect(() => {
     setDraftUrl(baseUrl);
   }, [baseUrl]);
+
+  if (showProviderSetup) {
+    return (
+      <main
+        className="flex min-h-full items-center justify-center px-6 py-12"
+        style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--ink-primary)' }}
+      >
+        <ProviderSetupCard
+          baseUrl={baseUrl}
+          providerConfig={providerConfig}
+          locked={providerConfigLocked}
+          onSaved={onProviderSaved}
+          onOpenSourcesMounts={onOpenSourcesMounts}
+        />
+      </main>
+    );
+  }
 
   const insecureHttp = isInsecureRemoteHttp(draftUrl);
   const title = errorInfo?.isIncompatible

@@ -12,7 +12,7 @@ import {
 } from '../../transport/cases';
 import { ApiError, checkHealth } from '../../transport/client';
 import { getSession, listSessions, restoreSession } from '../../transport/sessions';
-import { getProviderConfig } from '../../transport/sources';
+import { getProviderConfig, getWorkspaceStatus, listSources } from '../../transport/sources';
 import type {
   BranchInfo,
   CaseDetail,
@@ -23,6 +23,7 @@ import type {
   ProviderConfig,
   SessionRecord,
   SessionScope,
+  WorkspaceStatus,
 } from '../../transport/types';
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline';
@@ -69,6 +70,8 @@ export function useWorkspaceController() {
   const [connectionError, setConnectionError] = useState<ConnectionErrorInfo | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [providerConfig, setProviderConfig] = useState<ProviderConfig | null>(null);
+  const [workspaceStatus, setWorkspaceStatus] = useState<WorkspaceStatus | null>(null);
+  const [sourceFiles, setSourceFiles] = useState<string[]>([]);
 
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [unassignedSessions, setUnassignedSessions] = useState<string[]>([]);
@@ -85,6 +88,8 @@ export function useWorkspaceController() {
 
   const activeCaseIdRef = useRef<string | null>(activeCaseId);
   activeCaseIdRef.current = activeCaseId;
+  const activeBranchRef = useRef<string | null>(activeBranch);
+  activeBranchRef.current = activeBranch;
   const connectSeqRef = useRef(0);
   const caseSeqRef = useRef(0);
   const sessionSeqRef = useRef(0);
@@ -103,6 +108,7 @@ export function useWorkspaceController() {
         setHealth(nextHealth);
         setConnectionStatus('online');
         activeCaseIdRef.current = null;
+        activeBranchRef.current = null;
         setActiveCaseId(null);
         setActiveCaseDetail(null);
         setActiveBranch(null);
@@ -116,10 +122,12 @@ export function useWorkspaceController() {
           sessionId: null,
         });
 
-        const [configRes, casesRes, scratchRes] = await Promise.allSettled([
+        const [configRes, casesRes, scratchRes, statusRes, sourcesRes] = await Promise.allSettled([
           getProviderConfig(targetBaseUrl),
           listCases(targetBaseUrl),
           listSessions(undefined, targetBaseUrl),
+          getWorkspaceStatus(targetBaseUrl),
+          listSources(targetBaseUrl),
         ]);
 
         if (seq !== connectSeqRef.current) return;
@@ -127,6 +135,12 @@ export function useWorkspaceController() {
         setProviderConfig(configRes.status === 'fulfilled' ? configRes.value : null);
         setCases(casesRes.status === 'fulfilled' ? casesRes.value : []);
         setUnassignedSessions(scratchRes.status === 'fulfilled' ? scratchRes.value : []);
+        setWorkspaceStatus(statusRes.status === 'fulfilled' ? statusRes.value : null);
+        setSourceFiles(
+          sourcesRes.status === 'fulfilled'
+            ? sourcesRes.value.files.map((f) => f.rel_path)
+            : [],
+        );
 
         if (casesRes.status === 'rejected') {
           setWorkspaceError(
@@ -141,6 +155,8 @@ export function useWorkspaceController() {
           err instanceof Error ? err.message : '无法连接到后端服务';
         setHealth(null);
         setProviderConfig(null);
+        setWorkspaceStatus(null);
+        setSourceFiles([]);
         setCases([]);
         setUnassignedSessions([]);
         setConnectionStatus('offline');
@@ -182,6 +198,7 @@ export function useWorkspaceController() {
       const sessions = await listSessions(scope, targetBaseUrl);
       if (seq !== caseSeqRef.current) return;
 
+      activeBranchRef.current = branchName;
       setActiveBranch(branchName);
       setBranchSessions(sessions);
 
@@ -368,6 +385,7 @@ export function useWorkspaceController() {
   const startNewUnassignedSession = useCallback(() => {
     caseSeqRef.current += 1;
     activeCaseIdRef.current = null;
+    activeBranchRef.current = null;
     setActiveCaseId(null);
     setActiveCaseDetail(null);
     setActiveBranch(null);
@@ -396,6 +414,7 @@ export function useWorkspaceController() {
       const threadKey = makeCaseThreadKey(caseId, created.name, null);
 
       if (activeCaseIdRef.current === caseId) {
+        activeBranchRef.current = created.name;
         setActiveBranch(created.name);
         setBranchSessions([]);
         setActiveCaseDetail((prev) => {
@@ -426,14 +445,14 @@ export function useWorkspaceController() {
     (sessionId: string, scope?: { caseId: string; branch: string }) => {
       if (!sessionId) return;
       if (scope) {
-        if (activeCaseIdRef.current === scope.caseId && activeBranch === scope.branch) {
+        if (activeCaseIdRef.current === scope.caseId && activeBranchRef.current === scope.branch) {
           setBranchSessions((prev) => (prev.includes(sessionId) ? prev : [sessionId, ...prev]));
         }
       } else {
         setUnassignedSessions((prev) => (prev.includes(sessionId) ? prev : [sessionId, ...prev]));
       }
     },
-    [activeBranch],
+    [],
   );
 
   const selectSession = useCallback(
@@ -451,6 +470,7 @@ export function useWorkspaceController() {
       } else {
         caseSeqRef.current += 1;
         activeCaseIdRef.current = null;
+        activeBranchRef.current = null;
         setActiveCaseId(null);
         setActiveCaseDetail(null);
         setActiveBranch(null);
@@ -546,6 +566,7 @@ export function useWorkspaceController() {
       });
 
       if (params.outcome.branch_deleted && activeCaseIdRef.current === params.caseId) {
+        activeBranchRef.current = 'main';
         setActiveBranch('main');
       }
 
@@ -581,6 +602,35 @@ export function useWorkspaceController() {
     [baseUrl, dispatch],
   );
 
+  const refreshProviderAndHealth = useCallback(async () => {
+    const [healthRes, configRes, statusRes] = await Promise.allSettled([
+      checkHealth(baseUrl),
+      getProviderConfig(baseUrl),
+      getWorkspaceStatus(baseUrl),
+    ]);
+    if (healthRes.status === 'fulfilled') setHealth(healthRes.value);
+    if (configRes.status === 'fulfilled') setProviderConfig(configRes.value);
+    if (statusRes.status === 'fulfilled') setWorkspaceStatus(statusRes.value);
+  }, [baseUrl]);
+
+  const refreshWorkspaceStatus = useCallback(async () => {
+    try {
+      const next = await getWorkspaceStatus(baseUrl);
+      setWorkspaceStatus(next);
+    } catch {
+      // Non-fatal: keep existing workspace status
+    }
+  }, [baseUrl]);
+
+  const refreshSourceFiles = useCallback(async () => {
+    try {
+      const res = await listSources(baseUrl);
+      setSourceFiles(res.files.map((f) => f.rel_path));
+    } catch {
+      // Non-fatal: keep existing source file list
+    }
+  }, [baseUrl]);
+
   const isReadOnlyNoKey = Boolean(
     health &&
       providerConfig &&
@@ -594,6 +644,8 @@ export function useWorkspaceController() {
     connectionError,
     health,
     providerConfig,
+    workspaceStatus,
+    sourceFiles,
     isReadOnlyNoKey,
     cases,
     unassignedSessions,
@@ -608,6 +660,9 @@ export function useWorkspaceController() {
     loadingCase,
     workspaceError,
     reconnect,
+    refreshProviderAndHealth,
+    refreshWorkspaceStatus,
+    refreshSourceFiles,
     selectCase,
     selectBranch,
     createNewCase,

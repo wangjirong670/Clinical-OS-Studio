@@ -443,4 +443,204 @@ describe('S3 AppShell & ConnectionCard', () => {
     }
     expect(window.localStorage.length).toBe(0);
   });
+
+  it('wires 3-tab RightDrawer, jumps from ReviewPanel citation to source context, renders Layer 3 extraCards, and opens bottom utility modals', async () => {
+    (window as unknown as Record<string, unknown>).__CLINICAL_OS_POLICY__ = {
+      drawerSpecialtyCards: [
+        {
+          id: 'hf-card',
+          title: '心衰随访提示',
+          summary: '关注体重变化与利尿剂反应',
+          badge: '心内科',
+        },
+      ],
+    };
+
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+        if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+        if (url.endsWith('/api/workspace/status')) {
+          return jsonResponse({
+            ok: true,
+            data_dir: '/data',
+            source_dir: '/sources',
+            source_file_count: 1,
+            os_user: 'doc',
+            provider: 'mock',
+            model: 'mock-clinical-v1',
+            base_url: 'http://127.0.0.1:3000',
+            auto_compact_percent: 80,
+            input_modalities: ['text'],
+            plugins: [],
+            mcp_servers: [],
+          });
+        }
+        if (url.endsWith('/api/sources')) {
+          return jsonResponse({
+            ok: true,
+            configured: true,
+            files: [{ rel_path: 'hf-guideline.md', size_bytes: 120, sha256: 'abc' }],
+          });
+        }
+        if (url.includes('/api/sources/context')) {
+          return jsonResponse({
+            ok: true,
+            rel_path: 'hf-guideline.md',
+            sha256: 'abc123',
+            encoding: 'utf-8',
+            total_lines: 3,
+            start_line: 1,
+            end_line: 3,
+            lines: [
+              { line_number: 1, text: '# 心衰指南' },
+              { line_number: 2, text: '起始利尿剂需监测肾功能' },
+              { line_number: 3, text: '定期复查电解质' },
+            ],
+          });
+        }
+        if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+        if (url.endsWith('/api/cases/case-zhang')) {
+          return jsonResponse({
+            ok: true,
+            case: { ...SAMPLE_CASES[0], main_files: [], main_history: [] },
+          });
+        }
+        if (url.endsWith('/api/cases/case-zhang/timeline')) {
+          return jsonResponse({
+            ok: true,
+            case_id: 'case-zhang',
+            entries: [],
+          });
+        }
+        if (url.includes('/branches/main/files')) {
+          return jsonResponse({ ok: true, branch: 'main', read_only: true, files: [], proposal_draft: null });
+        }
+        if (url.includes('/branches/work%2Fdraft-20261218-183000-a1b2/files')) {
+          return jsonResponse({
+            ok: true,
+            branch: 'work/draft-20261218-183000-a1b2',
+            head_oid: 'oid-work-1',
+            read_only: false,
+            files: [{ path: 'note.md', size: 20, content: '草稿记录' }],
+            proposal_draft: null,
+          });
+        }
+        if (url.includes('/branches/work%2Fdraft-20261218-183000-a1b2/preview')) {
+          return jsonResponse({
+            ok: true,
+            preview: {
+              branch_name: 'work/draft-20261218-183000-a1b2',
+              main_head: 'oid-main-1',
+              branch_head: 'oid-work-1',
+              merge_base: 'oid-main-1',
+              has_conflicts: false,
+              conflict_paths: [],
+              diffs: [],
+              verify_report: {
+                branch_head: 'oid-work-1',
+                generated_at: '2026-12-18T10:00:00Z',
+                check_specs: [],
+                results: [
+                  {
+                    spec_id: 'q1',
+                    kind: 'verify_quote',
+                    status: 'PASS',
+                    source_rel_path: 'hf-guideline.md',
+                    detail: '已匹配指南原文',
+                    context_excerpt: '1| # 心衰指南\n> 2| 起始利尿剂需监测肾功能',
+                  },
+                ],
+                pass_count: 1,
+                unverified_count: 0,
+                fail_count: 0,
+                overall_status: 'PASS',
+                claims_stale: false,
+                report_sha256: 'rep-sha',
+              },
+            },
+            main_history: [],
+            default_confirmed_by: 'doc',
+            default_occurred_at: '2026-12-18T10:00:00Z',
+          });
+        }
+        if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+        return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
+      });
+
+      render(<App />);
+
+      // Top primary area has knowledge base & plugins below new session; bottom has settings modal with multi-page tabs
+      const quickNav = await screen.findByLabelText('工作台快捷入口');
+      expect(within(quickNav).getByRole('button', { name: '知识库' })).toBeInTheDocument();
+      expect(within(quickNav).getByRole('button', { name: '插件' })).toBeInTheDocument();
+
+      fireEvent.click(within(quickNav).getByRole('button', { name: '插件' }));
+      expect(await screen.findByRole('dialog', { name: '插件与技能' })).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      // Settings opens multi-page dialog housing 模型服务 / 服务地址 / 外观 / 个人偏好 / MCP 工具 / 系统自检
+      fireEvent.click(screen.getByRole('button', { name: '设置' }));
+      const settingsDialog = await screen.findByRole('dialog', { name: '设置' });
+      expect(within(settingsDialog).getByRole('tab', { name: '模型服务' })).toBeInTheDocument();
+      expect(within(settingsDialog).getByRole('tab', { name: '服务地址' })).toBeInTheDocument();
+      expect(within(settingsDialog).getByRole('tab', { name: '外观' })).toBeInTheDocument();
+      expect(within(settingsDialog).getByRole('tab', { name: '个人偏好' })).toBeInTheDocument();
+      expect(within(settingsDialog).getByRole('tab', { name: 'MCP 工具' })).toBeInTheDocument();
+      expect(within(settingsDialog).getByRole('tab', { name: '系统自检' })).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      // Open case & review drawer
+      fireEvent.click(screen.getByRole('button', { name: '张某某' }));
+      const reviewBtn = await screen.findByRole('button', { name: '审阅' });
+      await waitFor(() => expect(reviewBtn).toBeEnabled());
+      fireEvent.click(reviewBtn);
+
+      const drawer = await screen.findByLabelText('审阅抽屉');
+      expect(within(drawer).getByText('心衰随访提示')).toBeInTheDocument();
+
+      // Switch to timeline tab
+      fireEvent.click(within(drawer).getByRole('tab', { name: '时间线与账本' }));
+      expect(await within(drawer).findByText(/导出正式病历|暂无正式记录/)).toBeInTheDocument();
+
+      // Switch back to review tab and jump to source context from citation
+      fireEvent.click(within(drawer).getByRole('tab', { name: '审阅' }));
+      const inspectBtn = await within(drawer).findByRole('button', { name: /查看真源全文/ });
+      fireEvent.click(inspectBtn);
+
+      expect(await within(drawer).findByText('起始利尿剂需监测肾功能')).toBeInTheDocument();
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__CLINICAL_OS_POLICY__;
+    }
+  });
+
+  it('renders inline cold-start ProviderSetupCard when backend is online without API key', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) {
+        return jsonResponse(makeMockHealth({ provider: 'openai-chat', model: 'gpt-4o' }));
+      }
+      if (url.endsWith('/api/provider/config')) {
+        return jsonResponse(
+          makeMockProviderConfig({
+            provider: 'openai-chat',
+            model: 'gpt-4o',
+            has_api_key: false,
+            api_key_source: 'missing',
+            api_key_env: '',
+          }),
+        );
+      }
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(<App />);
+
+    expect(await screen.findByRole('region', { name: '配置模型服务' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '探测可用模型' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /挂载只读资料目录/ })).toBeInTheDocument();
+  });
 });

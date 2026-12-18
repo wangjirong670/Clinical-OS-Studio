@@ -1,14 +1,27 @@
-import { AlertTriangle, FileCheck2, PanelLeftOpen, X } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, FileCheck2, PanelLeftOpen, Settings2, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
 import { getBrandingConfig } from '../../config/branding';
+import { getPolicyConfig } from '../../config/policy';
 import { useActiveThread } from '../../state/store';
+import {
+  SourceObservationPanel,
+  TimelineLedgerPanel,
+  type ObservationAttachmentItem,
+  type SourceJumpTarget,
+} from '../archive';
 import { ChatStream } from '../chat';
 import { Composer } from '../composer';
+import {
+  PluginsModal,
+  ProviderSetupCard,
+  SettingsModal,
+  SourcesMountsModal,
+} from '../infra';
 import { ReviewPanel } from '../review';
 import { BranchSwitcher } from './BranchSwitcher';
 import { ConnectionCard } from './ConnectionCard';
 import { LeftSidebar } from './LeftSidebar';
-import { RightDrawer } from './RightDrawer';
+import { RightDrawer, type RightDrawerTab } from './RightDrawer';
 import { useWorkspaceController } from './useWorkspaceController';
 
 function formatLockAge(ageSecs: number): string {
@@ -21,13 +34,57 @@ function formatLockAge(ageSecs: number): string {
   return `${hours} 小时`;
 }
 
+function inferContentType(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.md')) return 'text/markdown';
+  if (lower.endsWith('.txt')) return 'text/plain';
+  return 'application/octet-stream';
+}
+
 export function AppShell() {
   const ws = useWorkspaceController();
   const activeThread = useActiveThread();
   const branding = getBrandingConfig();
+  const policy = getPolicyConfig();
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<RightDrawerTab>('review');
   const [reviewRefreshNonce, setReviewRefreshNonce] = useState(0);
+  const [sourceJumpTarget, setSourceJumpTarget] = useState<SourceJumpTarget | null>(null);
+  const jumpSeqRef = useRef(0);
+
+  const [sourcesMountsOpen, setSourcesMountsOpen] = useState(false);
+  const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const observationAttachments = useMemo<ObservationAttachmentItem[]>(() => {
+    const seen = new Set<string>();
+    const items: ObservationAttachmentItem[] = [];
+    for (const msg of activeThread.messages) {
+      if (msg.kind !== 'user' || !Array.isArray(msg.attachments)) continue;
+      for (const att of msg.attachments) {
+        if (!att.id || seen.has(att.id)) continue;
+        seen.add(att.id);
+        const filename = att.filename || att.id;
+        items.push({
+          id: att.id,
+          filename,
+          contentType: inferContentType(filename),
+          createdAt: msg.timestamp,
+          messageRole: 'user',
+        });
+      }
+    }
+    return items;
+  }, [activeThread.messages]);
 
   if (ws.connectionStatus === 'connecting' && !ws.health) {
     return (
@@ -60,9 +117,10 @@ export function AppShell() {
 
   const monotonicity = isCaseContext ? ws.activeCaseDetail!.main_monotonicity : null;
   const hasExternalRewrite = monotonicity?.status === 'external_rewrite_detected';
-  const staleLocks = isCaseContext && Array.isArray(ws.activeCaseDetail!.stale_locks)
-    ? ws.activeCaseDetail!.stale_locks
-    : [];
+  const staleLocks =
+    isCaseContext && Array.isArray(ws.activeCaseDetail!.stale_locks)
+      ? ws.activeCaseDetail!.stale_locks
+      : [];
 
   const showLastMergeNotice = Boolean(
     isCaseContext &&
@@ -71,12 +129,69 @@ export function AppShell() {
       ws.activeBranch !== 'main',
   );
 
+  const showInlineColdStartSetup = Boolean(
+    ws.isReadOnlyNoKey && !isCaseContext && activeThread.messages.length === 0,
+  );
+
   const hasNotices =
     ws.isReadOnlyNoKey ||
     Boolean(ws.workspaceError) ||
     hasExternalRewrite ||
     staleLocks.length > 0 ||
     showLastMergeNotice;
+
+  const extraDrawerCards =
+    policy.drawerSpecialtyCards.length > 0 ? (
+      <div className="space-y-2" aria-label="专科扩展卡片">
+        {policy.drawerSpecialtyCards.map((card) => (
+          <div
+            key={card.id}
+            className="rounded-md px-3 py-2 text-xs"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium" style={{ color: 'var(--ink-primary)' }}>
+                {card.title}
+              </span>
+              {card.badge && (
+                <span
+                  className="rounded-full px-1.5 py-0.5 text-[10px]"
+                  style={{
+                    backgroundColor: 'var(--bg-selection)',
+                    color: 'var(--ink-secondary)',
+                  }}
+                >
+                  {card.badge}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+              {card.summary}
+            </p>
+          </div>
+        ))}
+      </div>
+    ) : undefined;
+
+  const handleInspectSource = (relPath: string, line?: number) => {
+    jumpSeqRef.current += 1;
+    setSourceJumpTarget({
+      relPath,
+      line,
+      requestId: jumpSeqRef.current,
+    });
+    setDrawerTab('sources');
+    setDrawerOpen(true);
+  };
+
+  const handleOpenMergeCorrection = (_targetCommitOid: string) => {
+    setDrawerTab('review');
+    setDrawerOpen(true);
+    setReviewRefreshNonce((n) => n + 1);
+  };
 
   return (
     <div
@@ -115,12 +230,18 @@ export function AppShell() {
           void ws.selectSession(sid, scope);
         }}
         onReconnect={ws.reconnect}
+        onOpenSourcesMounts={() => setSourcesMountsOpen(true)}
+        onOpenPlugins={() => setPluginsOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       {/* Centered focused main column */}
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Seamless frameless topbar */}
-        <header className="flex h-12 shrink-0 items-center justify-between px-4 sm:px-6">
+        <header
+          className="flex shrink-0 items-center justify-between px-4 sm:px-6"
+          style={{ height: 'var(--topbar-height)' }}
+        >
           <div className="flex min-w-0 items-center gap-2.5">
             {sidebarCollapsed && (
               <button
@@ -158,7 +279,12 @@ export function AppShell() {
               type="button"
               disabled={!isCaseContext}
               aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen((v) => !v)}
+              onClick={() => {
+                if (!drawerOpen) {
+                  setDrawerTab('review');
+                }
+                setDrawerOpen((v) => !v);
+              }}
               title={isCaseContext ? '打开或收起审阅抽屉' : '请先选择一个病例后再审阅'}
               className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               style={{
@@ -181,7 +307,7 @@ export function AppShell() {
               {ws.isReadOnlyNoKey && (
                 <div
                   role="status"
-                  className="flex items-start gap-2.5 px-3.5 py-2.5 text-xs leading-relaxed"
+                  className="flex items-start justify-between gap-2.5 px-3.5 py-2.5 text-xs leading-relaxed"
                   style={{
                     backgroundColor: 'var(--color-unverified-bg)',
                     border: '1px solid var(--color-unverified-border)',
@@ -189,11 +315,22 @@ export function AppShell() {
                     color: 'var(--color-unverified)',
                   }}
                 >
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    当前模型服务未配置 API Key，已进入只读浏览模式。可在本机设置对应环境变量（如
-                    {' '}DEEPSEEK_API_KEY / OPENAI_API_KEY）或在服务配置文件中补充密钥后重启服务；当前仍可浏览病例工作区、切换草稿并打开「审阅」核对记录。
-                  </span>
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      当前模型服务未配置 API Key，已进入只读浏览模式。可在本机设置对应环境变量（如
+                      {' '}DEEPSEEK_API_KEY / OPENAI_API_KEY）或在服务配置中补充密钥；当前仍可浏览病例工作区、切换草稿并打开「审阅」核对记录。
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium underline underline-offset-2"
+                    style={{ color: 'var(--color-unverified)' }}
+                  >
+                    <Settings2 className="h-3 w-3" aria-hidden="true" />
+                    配置模型
+                  </button>
                 </div>
               )}
 
@@ -238,7 +375,8 @@ export function AppShell() {
                       {staleLocks.map((lock, idx) => (
                         <li key={lock.path ?? idx}>
                           <span style={{ fontFamily: 'var(--font-mono)' }}>{lock.path}</span>
-                          {typeof lock.age_secs === 'number' && `（滞留 ${formatLockAge(lock.age_secs)}）`}
+                          {typeof lock.age_secs === 'number' &&
+                            `（滞留 ${formatLockAge(lock.age_secs)}）`}
                           {lock.guidance ? `：${lock.guidance}` : ''}
                         </li>
                       ))}
@@ -259,7 +397,8 @@ export function AppShell() {
                   }}
                 >
                   <span className="truncate">
-                    上次留痕已写入正式病历：{ws.lastMergeNotice.subject}（{ws.lastMergeNotice.shortOid}）
+                    上次留痕已写入正式病历：{ws.lastMergeNotice.subject}（
+                    {ws.lastMergeNotice.shortOid}）
                   </span>
                   <div className="flex shrink-0 items-center gap-2">
                     <button
@@ -299,26 +438,39 @@ export function AppShell() {
           </div>
         )}
 
-        <ChatStream
-          threadKey={activeThread.key}
-          messages={activeThread.messages}
-          baseUrl={ws.baseUrl}
-          provider={ws.health?.provider}
-          modelName={ws.health?.model_display_name || ws.health?.model}
-          caseName={isCaseContext ? ws.activeCaseDetail!.name : null}
-          activeBranch={ws.activeBranch}
-          sessionId={activeThread.sessionId}
-          mainFilesCount={ws.activeCaseDetail?.main_files.length ?? 0}
-          mainHistoryCount={ws.activeCaseDetail?.main_history.length ?? 0}
-          onOpenReview={
-            isCaseContext
-              ? () => {
-                  setDrawerOpen(true);
-                  setReviewRefreshNonce((n) => n + 1);
-                }
-              : undefined
-          }
-        />
+        {showInlineColdStartSetup ? (
+          <div className="flex flex-1 items-start justify-center overflow-y-auto px-6 py-6">
+            <ProviderSetupCard
+              baseUrl={ws.baseUrl}
+              providerConfig={ws.providerConfig}
+              locked={policy.lockProviderConfig}
+              onSaved={() => ws.refreshProviderAndHealth()}
+              onOpenSourcesMounts={() => setSourcesMountsOpen(true)}
+            />
+          </div>
+        ) : (
+          <ChatStream
+            threadKey={activeThread.key}
+            messages={activeThread.messages}
+            baseUrl={ws.baseUrl}
+            provider={ws.health?.provider}
+            modelName={ws.health?.model_display_name || ws.health?.model}
+            caseName={isCaseContext ? ws.activeCaseDetail!.name : null}
+            activeBranch={ws.activeBranch}
+            sessionId={activeThread.sessionId}
+            mainFilesCount={ws.activeCaseDetail?.main_files.length ?? 0}
+            mainHistoryCount={ws.activeCaseDetail?.main_history.length ?? 0}
+            onOpenReview={
+              isCaseContext
+                ? () => {
+                    setDrawerTab('review');
+                    setDrawerOpen(true);
+                    setReviewRefreshNonce((n) => n + 1);
+                  }
+                : undefined
+            }
+          />
+        )}
 
         <div data-slot="composer-anchor" className="shrink-0 px-6 pb-4 pt-1">
           <Composer
@@ -343,23 +495,78 @@ export function AppShell() {
 
       <RightDrawer
         open={drawerOpen && isCaseContext}
+        activeTab={drawerTab}
+        onTabChange={setDrawerTab}
         caseName={ws.activeCaseDetail?.name ?? null}
         branchName={ws.activeBranch}
         onClose={() => setDrawerOpen(false)}
-      >
-        <ReviewPanel
-          open={drawerOpen && isCaseContext}
-          baseUrl={ws.baseUrl}
-          caseId={ws.activeCaseId}
-          branchName={ws.activeBranch}
-          refreshNonce={reviewRefreshNonce}
-          onRequestClose={() => setDrawerOpen(false)}
-          onMergeSucceeded={async (params) => {
-            setDrawerOpen(false);
-            await ws.handleMergeSucceeded(params);
-          }}
-        />
-      </RightDrawer>
+        extraCards={extraDrawerCards}
+        reviewContent={
+          <ReviewPanel
+            open={drawerOpen && isCaseContext && drawerTab === 'review'}
+            baseUrl={ws.baseUrl}
+            caseId={ws.activeCaseId}
+            branchName={ws.activeBranch}
+            refreshNonce={reviewRefreshNonce}
+            onInspectSource={handleInspectSource}
+            onRequestClose={() => setDrawerOpen(false)}
+            onMergeSucceeded={async (params) => {
+              setDrawerOpen(false);
+              await ws.handleMergeSucceeded(params);
+            }}
+          />
+        }
+        timelineContent={
+          <TimelineLedgerPanel
+            caseId={ws.activeCaseId}
+            baseUrl={ws.baseUrl}
+            mainHistory={ws.activeCaseDetail?.main_history ?? []}
+            onOpenMergeCorrection={handleOpenMergeCorrection}
+          />
+        }
+        sourcesContent={
+          <SourceObservationPanel
+            caseId={ws.activeCaseId}
+            baseUrl={ws.baseUrl}
+            sourceFiles={ws.sourceFiles}
+            attachments={observationAttachments}
+            jumpTarget={sourceJumpTarget}
+            onOpenMountsModal={() => setSourcesMountsOpen(true)}
+          />
+        }
+      />
+
+      {/* Lightweight workspace infrastructure modals */}
+      <SourcesMountsModal
+        open={sourcesMountsOpen}
+        baseUrl={ws.baseUrl}
+        locked={policy.lockSourceMounts}
+        onMountsChanged={async () => {
+          await Promise.allSettled([ws.refreshSourceFiles(), ws.refreshWorkspaceStatus()]);
+        }}
+        onClose={() => setSourcesMountsOpen(false)}
+      />
+
+      <PluginsModal
+        open={pluginsOpen}
+        plugins={ws.workspaceStatus?.plugins ?? []}
+        onRefresh={() => void ws.refreshWorkspaceStatus()}
+        onClose={() => setPluginsOpen(false)}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        baseUrl={ws.baseUrl}
+        providerConfig={ws.providerConfig}
+        caseId={ws.activeCaseId}
+        branch={ws.activeBranch}
+        sessionId={activeThread.sessionId}
+        mcpServers={ws.workspaceStatus?.mcp_servers ?? []}
+        onReconnect={ws.reconnect}
+        onProviderSaved={() => ws.refreshProviderAndHealth()}
+        onMcpReloaded={() => void ws.refreshWorkspaceStatus()}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }

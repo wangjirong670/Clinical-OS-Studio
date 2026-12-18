@@ -265,6 +265,10 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
       branch: createdBranchName,
       session_id: undefined,
     });
+    // Regression: sidebar immediately reflects the newly created session on the auto-created draft branch
+    const nav = screen.getByLabelText('左侧工作区导航');
+    expect(await within(nav).findByRole('button', { name: 'sess-li-1' })).toBeInTheDocument();
+    expect(within(nav).queryByText('当前草稿暂无会话')).not.toBeInTheDocument();
   });
 
   it('ContextRing displays unknown (—) when usage/window missing and triggers compactSession on click', async () => {
@@ -609,5 +613,35 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     await waitFor(() => {
       expect(textarea).toHaveValue('需要保留的临床草稿');
     });
+  });
+
+  it('renders Layer 3 composerSkillChips when configured by policy and inserts command on click', async () => {
+    (window as unknown as Record<string, unknown>).__CLINICAL_OS_POLICY__ = {
+      composerSkillChips: [
+        { id: 'chip-hf', label: '心衰评估', command: '/hf-review', description: '心衰规范随访' },
+      ],
+    };
+
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+        if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+        if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+        if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+        return jsonResponse({ ok: false }, 404);
+      });
+
+      render(<App />);
+      const textarea = await screen.findByLabelText('消息输入框');
+      const chip = await screen.findByRole('button', { name: '心衰评估' });
+      fireEvent.click(chip);
+
+      await waitFor(() => {
+        expect(textarea).toHaveValue('/hf-review ');
+      });
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__CLINICAL_OS_POLICY__;
+    }
   });
 });
