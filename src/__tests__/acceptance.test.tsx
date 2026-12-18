@@ -3,20 +3,29 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { getBrandingConfig } from '../config/branding';
+import { getPolicyConfig } from '../config/policy';
 import {
   MIN_TEXT_CONTRAST_RATIO,
   compositeOver,
   contrastRatio,
   validateSemanticPalette,
+  validateThemeContrast,
 } from '../config/theme';
 import { appReducer, createInitialAppState } from '../state/reducer';
 import { AppStateProvider, useActiveThread, useAppDispatch } from '../state/store';
 import { makeCaseThreadKey } from '../state/types';
 import { computeCacheHitPercent, computeEffectiveContextTokens } from '../state/usage';
 import type { PreviewResponse, SessionRecord, VerifyReport } from '../transport/types';
+import { SourceObservationPanel, TimelineLedgerPanel } from '../features/archive';
 import { ChatStream } from '../features/chat/ChatStream';
 import { Composer } from '../features/composer/Composer';
 import { useCompletionCatalog } from '../features/composer/useCompletionCatalog';
+import {
+  ClinicianPrefsModal,
+  McpModal,
+  ProviderSetupCard,
+  SourcesMountsModal,
+} from '../features/infra';
 import { ReviewPanel } from '../features/review/ReviewPanel';
 
 beforeEach(() => {
@@ -1025,5 +1034,343 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
       expect(validation.valid).toBe(true);
       expect(validation.errors).toEqual([]);
     }
+  });
+
+  it('audits both light :root and [data-theme="dark"] semantic tokens for WCAG AA >= 4.5:1 on solid & tinted surfaces', () => {
+    const proc = (
+      globalThis as unknown as {
+        process: {
+          cwd: () => string;
+          getBuiltinModule: (id: string) => {
+            readFileSync: (p: string, enc: string) => string;
+          };
+        };
+      }
+    ).process;
+    const nodeFs = proc.getBuiltinModule('node:fs');
+    const tokensCss = nodeFs.readFileSync(`${proc.cwd()}/src/styles/tokens.css`, 'utf8');
+
+    const extractBlock = (selectorRe: RegExp): string => {
+      const match = selectorRe.exec(tokensCss);
+      if (!match?.[1]) {
+        throw new Error(`Missing CSS block for ${selectorRe}`);
+      }
+      return match[1];
+    };
+
+    const readVar = (block: string, varName: string): string => {
+      const re = new RegExp(`${varName}\\s*:\\s*([^;]+);`, 'm');
+      const match = re.exec(block);
+      if (!match?.[1]) {
+        throw new Error(`Missing token ${varName}`);
+      }
+      return match[1].trim();
+    };
+
+    const lightBlock = extractBlock(/:root,\s*\[data-theme="light"\]\s*\{([\s\S]*?)\r?\n\}/);
+    const darkBlock = extractBlock(/\[data-theme="dark"\]\s*\{([\s\S]*?)\r?\n\}/);
+
+    for (const { label, block, surfaces } of [
+      {
+        label: 'light',
+        block: lightBlock,
+        surfaces: [
+          readVar(lightBlock, '--bg-canvas'),
+          readVar(lightBlock, '--surface-composer'),
+          readVar(lightBlock, '--bg-elevated'),
+        ],
+      },
+      {
+        label: 'dark',
+        block: darkBlock,
+        surfaces: [
+          readVar(darkBlock, '--bg-canvas'),
+          readVar(darkBlock, '--surface-composer'),
+          readVar(darkBlock, '--bg-modal'),
+        ],
+      },
+    ]) {
+      const inkPrimary = readVar(block, '--ink-primary');
+      const inkSecondary = readVar(block, '--ink-secondary');
+      const inkMuted = readVar(block, '--ink-muted');
+      const pass = readVar(block, '--color-pass');
+      const passBg = readVar(block, '--color-pass-bg');
+      const unverified = readVar(block, '--color-unverified');
+      const unverifiedBg = readVar(block, '--color-unverified-bg');
+      const fail = readVar(block, '--color-fail');
+      const failBg = readVar(block, '--color-fail-bg');
+      const pure = readVar(block, '--color-pure');
+      const pureBg = readVar(block, '--color-pure-bg');
+
+      for (const surface of surfaces) {
+        expect(contrastRatio(inkPrimary, surface), `${label} inkPrimary on ${surface}`).toBeGreaterThanOrEqual(
+          MIN_TEXT_CONTRAST_RATIO,
+        );
+        expect(contrastRatio(inkSecondary, surface), `${label} inkSecondary on ${surface}`).toBeGreaterThanOrEqual(
+          MIN_TEXT_CONTRAST_RATIO,
+        );
+        expect(contrastRatio(inkMuted, surface), `${label} inkMuted on ${surface}`).toBeGreaterThanOrEqual(
+          MIN_TEXT_CONTRAST_RATIO,
+        );
+
+        const result = validateThemeContrast({
+          background: surface,
+          pass,
+          unverified,
+          fail,
+          pureClinical: pure,
+          passBg,
+          unverifiedBg,
+          failBg,
+          pureClinicalBg: pureBg,
+        });
+        expect(result.valid, `${label} palette on ${surface}: ${result.errors.join('; ')}`).toBe(true);
+        expect(result.contrasts.pass).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+        expect(result.contrasts.unverified).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+        expect(result.contrasts.fail).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+        expect(result.contrasts.pureClinical).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+        expect(result.tintedContrasts.pass).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+        expect(result.tintedContrasts.unverified).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+        expect(result.tintedContrasts.fail).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+        expect(result.tintedContrasts.pureClinical).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+      }
+    }
+  });
+
+  it('enforces Layer 2 PolicyConfig locks across provider setup, MCP reload, and source mounts', async () => {
+    const prevPolicy = window.__CLINICAL_OS_POLICY__;
+    window.__CLINICAL_OS_POLICY__ = {
+      lockProviderConfig: true,
+      lockMcpReload: true,
+      lockSourceMounts: true,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/sources/mounts')) {
+        return jsonResponse({
+          ok: true,
+          mounts: { primary: null, saved_mounts: [], plugin_mounts: [] },
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    try {
+      const policy = getPolicyConfig();
+      expect(policy.lockProviderConfig).toBe(true);
+      expect(policy.lockMcpReload).toBe(true);
+      expect(policy.lockSourceMounts).toBe(true);
+
+      const { unmount: unmountProvider } = render(
+        <ProviderSetupCard
+          baseUrl="http://127.0.0.1:3000"
+          providerConfig={null}
+          locked={policy.lockProviderConfig}
+        />,
+      );
+      expect(screen.getByText(/机构策略锁定/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '探测可用模型' })).toBeDisabled();
+      expect(screen.getByRole('textbox', { name: '模型服务地址' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: '保存配置' })).not.toBeInTheDocument();
+      unmountProvider();
+
+      const { unmount: unmountMcp } = render(
+        <McpModal
+          open={true}
+          baseUrl="http://127.0.0.1:3000"
+          servers={[]}
+          locked={policy.lockMcpReload}
+          onClose={() => undefined}
+        />,
+      );
+      expect(screen.getByText(/重载配置已由机构策略锁定/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '重载配置' })).toBeDisabled();
+      unmountMcp();
+
+      render(
+        <SourcesMountsModal
+          open={true}
+          baseUrl="http://127.0.0.1:3000"
+          locked={policy.lockSourceMounts}
+          onClose={() => undefined}
+        />,
+      );
+      expect(await screen.findByText(/已由机构策略锁定/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '挂载目录' })).toBeDisabled();
+    } finally {
+      window.__CLINICAL_OS_POLICY__ = prevPolicy;
+    }
+  });
+
+  it('keeps corrected records struck through without delete actions and keeps main read-only in TimelineLedgerPanel', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/cases/c1/timeline')) {
+        return jsonResponse({
+          ok: true,
+          case_id: 'c1',
+          entries: [
+            {
+              commit_oid: 'commit-corr-2',
+              subject: '冲正初诊时间',
+              kind: 'correction',
+              occurred_at: '2026-12-18T10:00:00Z',
+              effective: true,
+              corrected_by: [],
+              corrects_commit: 'commit-orig-1',
+            },
+            {
+              commit_oid: 'commit-orig-1',
+              subject: '原始初诊记录',
+              kind: 'visit',
+              occurred_at: '2026-12-18T09:00:00Z',
+              effective: false,
+              corrected_by: ['commit-corr-2'],
+              corrects_commit: null,
+            },
+          ],
+        });
+      }
+      if (url.includes('/branches/main/files')) {
+        return jsonResponse({
+          ok: true,
+          branch: 'main',
+          read_only: true,
+          files: [{ path: 'visit.md', size: 32, content: '正式病历只读正文' }],
+          proposal_draft: null,
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(
+      <TimelineLedgerPanel
+        caseId="c1"
+        baseUrl="http://127.0.0.1:3000"
+        mainHistory={[
+          {
+            commit_oid: 'commit-orig-1',
+            parent_oids: [],
+            raw_message: 'orig',
+            subject: '原始初诊记录',
+            trailers: { confirmed_at: '2026-12-18T09:05:00Z' },
+          },
+          {
+            commit_oid: 'commit-corr-2',
+            parent_oids: ['commit-orig-1'],
+            raw_message: 'corr',
+            subject: '冲正初诊时间',
+            trailers: {
+              confirmed_at: '2026-12-18T10:05:00Z',
+              corrects_commit: 'commit-orig-1',
+            },
+          },
+        ]}
+      />,
+    );
+
+    const struck = await screen.findByText('原始初诊记录');
+    expect(struck).toHaveClass('line-through');
+    expect(struck.closest('article')).toHaveAttribute('data-superseded', 'true');
+    expect(screen.queryByRole('button', { name: /删除/ })).not.toBeInTheDocument();
+
+    // Open read-only main browser and confirm zero edit/save controls exist
+    fireEvent.click(screen.getByRole('button', { name: /只读正式病历浏览/ }));
+    expect(await screen.findByText('正式病历只读正文')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /保存|编辑/ })).not.toBeInTheDocument();
+  });
+
+  it('always labels attachments as observation-only non-green and renders 1-based source context lines accurately', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/sources/context')) {
+        return jsonResponse({
+          ok: true,
+          rel_path: 'guide.md',
+          sha256: 'a'.repeat(64),
+          encoding: 'utf-8',
+          total_lines: 10,
+          start_line: 3,
+          end_line: 5,
+          lines: [
+            { line_number: 3, text: '第三行：静坐复测' },
+            { line_number: 4, text: '第四行：目标血压' },
+            { line_number: 5, text: '第五行：按时随访' },
+          ],
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(
+      <SourceObservationPanel
+        caseId="c1"
+        baseUrl="http://127.0.0.1:3000"
+        sourceFiles={['guide.md']}
+        attachments={[
+          {
+            id: 'att-1',
+            filename: 'chest.png',
+            contentType: 'image/png',
+            bytes: 2048,
+            messageRole: 'user',
+          },
+        ]}
+        jumpTarget={{ relPath: 'guide.md', line: 4, requestId: 1 }}
+      />,
+    );
+
+    expect(await screen.findByText('第四行：目标血压')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getByText('4')).toBeInTheDocument();
+    expect(screen.getByText('5')).toBeInTheDocument();
+
+    const badges = screen.getAllByText('仅作观察参考 · 非绿灯');
+    expect(badges.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('warns against patient facts and shows new-session effective notice after saving ClinicianPrefsModal', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/clinician') && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({
+          path: '/tmp/CLINICIAN.md',
+          exists: true,
+          content: '- 分点简洁书写',
+          clinician_instructions_loaded: true,
+          clinician_instructions_snapshot_taken: true,
+        });
+      }
+      if (url.includes('/api/clinician') && init?.method === 'PUT') {
+        return jsonResponse({
+          ok: true,
+          path: '/tmp/CLINICIAN.md',
+          exists: true,
+          cleared: false,
+          bytes: 32,
+          requires_new_session: true,
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(
+      <ClinicianPrefsModal
+        open={true}
+        baseUrl="http://127.0.0.1:3000"
+        onClose={() => undefined}
+      />,
+    );
+
+    expect(screen.getByText(/严禁写入任何具体患者事实/)).toBeInTheDocument();
+    const editor = await screen.findByRole('textbox', { name: /偏好内容/ });
+    await waitFor(() => expect(editor).toHaveValue('- 分点简洁书写'));
+
+    fireEvent.change(editor, { target: { value: '- 使用简洁临床表达\n- 保留原始单位' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存偏好' }));
+
+    expect(await screen.findByText(/将在新开对话中生效/)).toBeInTheDocument();
   });
 });

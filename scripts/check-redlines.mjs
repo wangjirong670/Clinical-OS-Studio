@@ -11,12 +11,16 @@ const UI_DIRS = ['src/features', 'src/components'];
 
 const FORBIDDEN_DEPENDENCIES = [
   'antd',
+  '@ant-design/icons',
   '@mui/material',
+  '@mui/icons-material',
   'element-plus',
   'element-ui',
   '@xterm/xterm',
   '@sentry/browser',
   '@sentry/react',
+  'simple-git',
+  'isomorphic-git',
 ];
 
 const GLOBAL_CONTENT_RULES = [
@@ -35,7 +39,7 @@ const GLOBAL_CONTENT_RULES = [
   {
     name: 'forbidden-node-git-import',
     pattern:
-      /(?:\b(?:import|export)\s[\s\S]*?\bfrom\s*['"](?:node:)?(?:child_process|simple-git|isomorphic-git)['"]|\brequire\s*\(\s*['"](?:node:)?(?:child_process|simple-git|isomorphic-git)['"]|\bimport\s*\(\s*['"](?:node:)?(?:child_process|simple-git|isomorphic-git)['"])/g,
+      /(?:\b(?:import|export)\s[\s\S]*?\bfrom\s*['"](?:node:)?(?:child_process|fs|fs\/promises|simple-git|isomorphic-git|execa)['"]|\brequire\s*\(\s*['"](?:node:)?(?:child_process|fs|fs\/promises|simple-git|isomorphic-git|execa)['"]|\bimport\s*\(\s*['"](?:node:)?(?:child_process|fs|fs\/promises|simple-git|isomorphic-git|execa)['"])/g,
     message:
       'Forbidden Node/Git/subprocess import in frontend source. Clinical-OS Studio must remain a pure HTTP/SSE protocol client.',
   },
@@ -188,6 +192,11 @@ if (violations.length > 0) {
   process.exit(1);
 }
 
+const scannedRels = filesToScan.map(normalizeRel);
+const hasArchiveDir = scannedRels.some((r) => r.startsWith('src/features/archive/'));
+const hasInfraDir = scannedRels.some((r) => r.startsWith('src/features/infra/'));
+const hasPolicyFile = scannedRels.includes('src/config/policy.ts');
+
 console.log(
-  `Redline check passed (${filesToScan.length} file(s) scanned across src/ & index.html + package.json dependency audit).`,
+  `Redline check passed (${filesToScan.length} file(s) scanned across src/ & index.html + package.json dependency audit; M2 coverage: archive=${hasArchiveDir ? 'yes' : 'pending'}, infra=${hasInfraDir ? 'yes' : 'pending'}, policy=${hasPolicyFile ? 'yes' : 'pending'}).`,
 );
