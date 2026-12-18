@@ -241,6 +241,8 @@ export function AppShell() {
           }
           void ws.selectSession(sid, scope);
         }}
+        onDeleteSessions={ws.deleteSessions}
+        onExportSessions={ws.exportSessionsMarkdown}
         onReconnect={ws.reconnect}
         onOpenSourcesMounts={() => setSourcesMountsOpen(true)}
         onOpenPlugins={() => setPluginsOpen(true)}
@@ -505,6 +507,9 @@ export function AppShell() {
             }
             autoCompactPercent={
               ws.providerConfig?.auto_compact_percent ?? ws.health?.auto_compact_percent ?? 80
+            }
+            defaultReasoningEffort={
+              ws.providerConfig?.reasoning_effort ?? ws.health?.reasoning_effort ?? null
             }
             disabledReadOnly={ws.isReadOnlyNoKey}
             onEnsureWorkBranch={ws.ensureWorkBranchForSend}

@@ -73,13 +73,15 @@ async function stopChildProcess(child) {
 }
 
 async function loadM2Modules(viteServer) {
-  const [client, cases, sources, system] = await Promise.all([
+  const [client, cases, sources, system, sessions, chat] = await Promise.all([
     viteServer.ssrLoadModule('/src/transport/client.ts'),
     viteServer.ssrLoadModule('/src/transport/cases.ts'),
     viteServer.ssrLoadModule('/src/transport/sources.ts'),
     viteServer.ssrLoadModule('/src/transport/system.ts'),
+    viteServer.ssrLoadModule('/src/transport/sessions.ts'),
+    viteServer.ssrLoadModule('/src/transport/chat.ts'),
   ]);
-  return { client, cases, sources, system };
+  return { client, cases, sources, system, sessions, chat };
 }
 
 async function commitClinicalRecord(cases, caseId, branch, filePath, content, mergePayload, baseUrl) {
@@ -144,7 +146,7 @@ async function run() {
       logLevel: 'error',
     });
 
-    const { client, cases, sources, system } = await loadM2Modules(viteServer);
+    const { client, cases, sources, system, sessions, chat } = await loadM2Modules(viteServer);
 
     const health = await client.checkHealth(baseUrl);
     assert.equal(health.ok, true);
@@ -394,6 +396,142 @@ async function run() {
       check: 'Provider Probe (mock)',
       status: 'PASS',
       detail: `reachable=${probe.reachable}, models=${probe.models.length}`,
+    });
+
+    // 8. Delete sessions (scratch & case work branch) + 404 session_not_found + main ledger untouched
+    let scratchSid = null;
+    await chat.streamChat(
+      { message: '临时纯问答用于删除测试' },
+      { onSessionId: (sid) => { scratchSid = sid; }, onEvent: () => {} },
+      undefined,
+      baseUrl,
+    );
+    assert.ok(scratchSid, 'Expected scratch session id');
+    const scratchBefore = await sessions.listSessions(undefined, baseUrl);
+    assert.ok(scratchBefore.includes(scratchSid));
+
+    const delScratch = await sessions.deleteSession(scratchSid, undefined, baseUrl);
+    assert.equal(delScratch.ok, true);
+    assert.equal(delScratch.deleted, true);
+
+    const scratchAfter = await sessions.listSessions(undefined, baseUrl);
+    assert.ok(!scratchAfter.includes(scratchSid));
+
+    let repeatDeleteErr = null;
+    try {
+      await sessions.deleteSession(scratchSid, undefined, baseUrl);
+    } catch (err) {
+      repeatDeleteErr = err;
+    }
+    assert.ok(repeatDeleteErr && repeatDeleteErr.status === 404 && repeatDeleteErr.code === 'session_not_found');
+
+    await cases.createBranch(caseId, 'work/m2-del-sess', baseUrl);
+    let branchSid = null;
+    await chat.streamChat(
+      { message: '病例草稿删除测试', case_id: caseId, branch: 'work/m2-del-sess' },
+      { onSessionId: (sid) => { branchSid = sid; }, onEvent: () => {} },
+      undefined,
+      baseUrl,
+    );
+    assert.ok(branchSid, 'Expected branch session id');
+    const delBranch = await sessions.deleteSession(
+      branchSid,
+      { case_id: caseId, branch: 'work/m2-del-sess' },
+      baseUrl,
+    );
+    assert.equal(delBranch.ok, true);
+    const timelineAfterDelete = await cases.getCaseTimeline(caseId, baseUrl);
+    assert.equal(timelineAfterDelete.entries.length, 3, 'Deleting session must never alter main timeline');
+
+    summary.push({
+      check: 'Delete Sessions + 404 + Main Safety',
+      status: 'PASS',
+      detail: `deleted=[scratch:${scratchSid.slice(-4)}, branch:${branchSid.slice(-4)}], repeat=404(session_not_found), timeline=3`,
+    });
+
+    // 9. Reasoning effort config persistence + per-turn override
+    const cfgBefore = await sources.getProviderConfig(baseUrl);
+    await system.updateProviderConfig(
+      {
+        provider: cfgBefore.provider,
+        base_url: cfgBefore.base_url,
+        model: cfgBefore.model,
+        max_tokens: cfgBefore.max_tokens,
+        auto_compact_percent: cfgBefore.auto_compact_percent,
+        input_modalities: cfgBefore.input_modalities,
+        reasoning_effort: 'high',
+      },
+      baseUrl,
+    );
+    const healthHigh = await client.checkHealth(baseUrl);
+    assert.equal(healthHigh.reasoning_effort, 'high');
+    const cfgHigh = await sources.getProviderConfig(baseUrl);
+    assert.equal(cfgHigh.reasoning_effort, 'high');
+
+    // Update max_tokens while passing existing reasoning_effort -> preserved
+    await system.updateProviderConfig(
+      {
+        provider: cfgHigh.provider,
+        base_url: cfgHigh.base_url,
+        model: cfgHigh.model,
+        max_tokens: 4096,
+        auto_compact_percent: cfgHigh.auto_compact_percent,
+        input_modalities: cfgHigh.input_modalities,
+        reasoning_effort: cfgHigh.reasoning_effort,
+      },
+      baseUrl,
+    );
+    const cfgPreserved = await sources.getProviderConfig(baseUrl);
+    assert.equal(cfgPreserved.reasoning_effort, 'high');
+
+    // Default turn inherits global "high"
+    let highReasoning = '';
+    await chat.streamChat(
+      { message: '测试全局 high 思考' },
+      {
+        onEvent: (ev) => {
+          if (ev.type === 'reasoning_delta') highReasoning += ev.text ?? '';
+        },
+      },
+      undefined,
+      baseUrl,
+    );
+    assert.ok(highReasoning.includes('reasoning_effort=high'), `Expected high effort tag, got: ${highReasoning}`);
+
+    // Single turn override "off" -> no reasoning_delta, global stays "high"
+    let offReasoning = '';
+    await chat.streamChat(
+      { message: '测试单次 off 覆盖', reasoning_effort: 'off' },
+      {
+        onEvent: (ev) => {
+          if (ev.type === 'reasoning_delta') offReasoning += ev.text ?? '';
+        },
+      },
+      undefined,
+      baseUrl,
+    );
+    assert.equal(offReasoning, '', 'Expected zero reasoning_delta when overridden to off');
+    const cfgStillHigh = await sources.getProviderConfig(baseUrl);
+    assert.equal(cfgStillHigh.reasoning_effort, 'high');
+
+    // Single turn override "low"
+    let lowReasoning = '';
+    await chat.streamChat(
+      { message: '测试单次 low 覆盖', reasoning_effort: 'low' },
+      {
+        onEvent: (ev) => {
+          if (ev.type === 'reasoning_delta') lowReasoning += ev.text ?? '';
+        },
+      },
+      undefined,
+      baseUrl,
+    );
+    assert.ok(lowReasoning.includes('reasoning_effort=low'), `Expected low effort tag, got: ${lowReasoning}`);
+
+    summary.push({
+      check: 'Reasoning Effort Config + Override',
+      status: 'PASS',
+      detail: 'global=high persisted, per-turn off=0 reasoning, per-turn low=[reasoning_effort=low]',
     });
 
     console.log('\nClinical-OS Studio M2 Live Acceptance Summary (Real Frontend Transport):');

@@ -1,4 +1,5 @@
 export type ProviderKind = 'openai-chat' | 'openai-responses' | 'anthropic-messages' | 'mock';
+export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
 export type OverallVerificationStatus = 'PASS' | 'UNVERIFIED' | 'FAIL';
 export type CheckStatus = 'PASS' | 'UNVERIFIED' | 'FAIL';
 export type ClinicalKind = 'visit' | 'estimate-change' | 'correction';
@@ -12,6 +13,7 @@ export interface HealthResponse {
   context_window_tokens?: number | null;
   auto_compact_percent: number;
   input_modalities: string[];
+  reasoning_effort?: ReasoningEffort | null;
 }
 
 export interface PluginInfo {
@@ -89,6 +91,7 @@ export interface ProviderConfig {
   max_tokens: number;
   auto_compact_percent: number;
   input_modalities: string[];
+  reasoning_effort?: ReasoningEffort | null;
   persisted: boolean;
   model_profiles: ModelProfileStatus[];
 }
@@ -130,6 +133,7 @@ export interface UpdateProviderConfigInput {
   max_tokens: number;
   auto_compact_percent: number;
   input_modalities: string[];
+  reasoning_effort?: ReasoningEffort | null;
 }
 
 export interface ClinicianInstructionsView {
@@ -404,6 +408,7 @@ export interface ChatRequest {
   session_id?: string;
   enable_tools?: boolean;
   attachments?: ChatAttachmentRef[];
+  reasoning_effort?: ReasoningEffort | null;
 }
 
 export interface TokenUsage {
@@ -570,6 +575,12 @@ export interface SessionDetailResponse {
   session_id: string;
   records: SessionRecord[];
   parse_errors: number;
+}
+
+export interface DeleteSessionResponse {
+  ok: true;
+  session_id: string;
+  deleted: boolean;
 }
 
 export interface CompactRequest {

@@ -519,4 +519,55 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     fireEvent.click(screen.getByRole('button', { name: '重启本机服务' }));
     await waitFor(() => expect(onRestart).toHaveBeenCalledTimes(1));
   });
+
+  it('ProviderConfigForm preserves existing reasoning_effort when editing max_tokens and disables control for anthropic-messages', async () => {
+    let savedBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/provider/config') && init?.method === 'POST') {
+        savedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse({ ...BASE_PROVIDER_CONFIG, ...savedBody });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    const { rerender } = render(
+      <SettingsModal
+        open
+        initialTab="provider"
+        baseUrl="http://127.0.0.1:3000"
+        providerConfig={{ ...BASE_PROVIDER_CONFIG, model: 'deepseek-chat', reasoning_effort: 'high' }}
+        onReconnect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const effortSelect = screen.getByLabelText('默认思考强度');
+    expect(effortSelect).toHaveValue('high');
+
+    fireEvent.change(screen.getByLabelText('最大输出长度（tokens）'), {
+      target: { value: '8192' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存模型配置' }));
+
+    await waitFor(() => expect(savedBody).not.toBeNull());
+    expect(savedBody).toMatchObject({ max_tokens: 8192, reasoning_effort: 'high' });
+
+    rerender(
+      <SettingsModal
+        open
+        initialTab="provider"
+        baseUrl="http://127.0.0.1:3000"
+        providerConfig={{
+          ...BASE_PROVIDER_CONFIG,
+          provider: 'anthropic-messages',
+          reasoning_effort: 'high',
+        }}
+        onReconnect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByLabelText('默认思考强度')).toBeDisabled();
+    expect(screen.getByText(/安全忽略思考强度/)).toBeInTheDocument();
+  });
 });

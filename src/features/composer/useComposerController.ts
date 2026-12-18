@@ -11,12 +11,19 @@ import { listBranches } from '../../transport/cases';
 import { streamChat, resetSession } from '../../transport/chat';
 import { ApiError } from '../../transport/client';
 import { compactSession } from '../../transport/sessions';
-import type { BranchInfo, ChatAttachmentRef, StreamEvent } from '../../transport/types';
+import type {
+  BranchInfo,
+  ChatAttachmentRef,
+  ReasoningEffort,
+  StreamEvent,
+} from '../../transport/types';
 
 export interface UseComposerControllerOptions {
   baseUrl: string;
   activeCaseId: string | null;
   activeBranch: string | null;
+  reasoningEffortOverride?: ReasoningEffort | null;
+  defaultReasoningEffort?: ReasoningEffort | null;
   onEnsureWorkBranch: (
     caseId: string,
   ) => Promise<{ branch: BranchInfo; threadKey: string }>;
@@ -36,6 +43,8 @@ export function useComposerController({
   baseUrl,
   activeCaseId,
   activeBranch,
+  reasoningEffortOverride = null,
+  defaultReasoningEffort = null,
   onEnsureWorkBranch,
   onSessionRegistered,
 }: UseComposerControllerOptions) {
@@ -284,6 +293,7 @@ export function useComposerController({
           branch: targetBranch,
           session_id: targetSessionId,
           attachments: attachmentsPayload,
+          ...(reasoningEffortOverride ? { reasoning_effort: reasoningEffortOverride } : {}),
         },
         {
           onSessionId: (sid) => {
@@ -407,13 +417,19 @@ export function useComposerController({
         }
         setActionError(conflictMessage);
       } else {
+        const effectiveEffort = reasoningEffortOverride ?? defaultReasoningEffort;
+        const baseErrorMsg = err instanceof Error ? err.message : '流式请求失败';
+        const isOff400 =
+          err instanceof ApiError && err.status === 400 && effectiveEffort === 'off';
         dispatch({
           type: 'STREAM_EVENT',
           threadKey: currentThreadKey,
           turnId,
           event: {
             type: 'error',
-            error: err instanceof Error ? err.message : '流式请求失败',
+            error: isOff400
+              ? `${baseErrorMsg}（若当前模型不支持关闭思考，请切回“默认”后重试）`
+              : baseErrorMsg,
           },
         });
       }
@@ -432,6 +448,7 @@ export function useComposerController({
     activeThread.sessionId,
     baseUrl,
     compacting,
+    defaultReasoningEffort,
     dispatch,
     handleCompact,
     handleReset,
@@ -441,6 +458,7 @@ export function useComposerController({
     onEnsureWorkBranch,
     onSessionRegistered,
     readyAttachments,
+    reasoningEffortOverride,
     resetting,
   ]);
 

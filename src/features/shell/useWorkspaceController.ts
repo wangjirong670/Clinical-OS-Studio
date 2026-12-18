@@ -22,8 +22,13 @@ import {
   listCases,
 } from '../../transport/cases';
 import { ApiError, checkHealth } from '../../transport/client';
-import { getSession, listSessions, restoreSession } from '../../transport/sessions';
+import { deleteSession, getSession, listSessions, restoreSession } from '../../transport/sessions';
 import { getProviderConfig, getWorkspaceStatus, listSources } from '../../transport/sources';
+import {
+  formatTranscriptToMarkdown,
+  makeSessionMetaKey,
+  removeSessionMeta,
+} from './sessionMeta';
 import type {
   BranchInfo,
   CaseDetail,
@@ -51,6 +56,12 @@ export interface LastMergeNotice {
   shortOid: string;
 }
 
+export interface SessionActionTarget {
+  sessionId: string;
+  label?: string;
+  scope?: { caseId: string; branch: string };
+}
+
 function summarizeRecords(records: SessionRecord[]): string | null {
   for (const rec of records) {
     if (rec.type === 'user_msg' && typeof rec.content === 'string') {
@@ -64,10 +75,10 @@ function summarizeRecords(records: SessionRecord[]): string | null {
 }
 
 function getSessionCacheKey(sessionId: string, caseId?: string, branch?: string): string {
-  if (caseId) {
-    return `case:${caseId}:${branch ?? 'main'}:${sessionId}`;
-  }
-  return `unassigned:${sessionId}`;
+  return makeSessionMetaKey(
+    sessionId,
+    caseId ? { caseId, branch: branch ?? 'main' } : undefined,
+  );
 }
 
 export function useWorkspaceController() {
@@ -97,6 +108,7 @@ export function useWorkspaceController() {
   const [hasMultipleWorkBranches, setHasMultipleWorkBranches] = useState(false);
   const [branchSessions, setBranchSessions] = useState<string[]>([]);
   const [sessionSummaries, setSessionSummaries] = useState<Record<string, string>>({});
+  const fetchedSummaryKeysRef = useRef<Set<string>>(new Set());
   const [lastMergeNotice, setLastMergeNotice] = useState<LastMergeNotice | null>(null);
 
   const [loadingCase, setLoadingCase] = useState(false);
@@ -130,6 +142,7 @@ export function useWorkspaceController() {
         setActiveBranch(null);
         setHasMultipleWorkBranches(false);
         setBranchSessions([]);
+        fetchedSummaryKeysRef.current.clear();
         setSessionSummaries({});
         setLastMergeNotice(null);
         dispatch({
@@ -793,6 +806,230 @@ export function useWorkspaceController() {
     }
   }, [baseUrl]);
 
+  const deleteSessions = useCallback(
+    async (
+      targets: SessionActionTarget[],
+    ): Promise<{ ok: boolean; deletedCount: number; error?: string }> => {
+      if (targets.length === 0) return { ok: true, deletedCount: 0 };
+      let deletedCount = 0;
+      const deletedScratch = new Set<string>();
+      const deletedCaseKeys = new Set<string>();
+      let activeDeleted = false;
+
+      for (const target of targets) {
+        const threadKey = target.scope
+          ? makeCaseThreadKey(target.scope.caseId, target.scope.branch, target.sessionId)
+          : makeUnassignedThreadKey(target.sessionId);
+        if (appState.threads[threadKey]?.activeStream) {
+          return {
+            ok: false,
+            deletedCount,
+            error: '该会话正在生成回复中，请先停止生成后再删除。',
+          };
+        }
+
+        const apiScope: SessionScope | undefined = target.scope
+          ? target.scope.branch === 'main'
+            ? { case_id: target.scope.caseId }
+            : { case_id: target.scope.caseId, branch: target.scope.branch }
+          : undefined;
+        try {
+          await deleteSession(target.sessionId, apiScope, baseUrl);
+          deletedCount += 1;
+          removeSessionMeta(target.sessionId, target.scope);
+          if (target.scope) {
+            deletedCaseKeys.add(`${target.scope.caseId}:${target.scope.branch}:${target.sessionId}`);
+            if (
+              activeCaseIdRef.current === target.scope.caseId &&
+              activeBranchRef.current === target.scope.branch &&
+              appState.threads[appState.activeThreadKey]?.sessionId === target.sessionId
+            ) {
+              activeDeleted = true;
+            }
+          } else {
+            deletedScratch.add(target.sessionId);
+            if (
+              activeCaseIdRef.current === null &&
+              appState.threads[appState.activeThreadKey]?.sessionId === target.sessionId
+            ) {
+              activeDeleted = true;
+            }
+          }
+        } catch (err) {
+          if (err instanceof ApiError) {
+            if (err.status === 409 || err.code === 'active_turn_conflict') {
+              return {
+                ok: false,
+                deletedCount,
+                error: '该会话正在生成回复中，请先停止生成后再删除。',
+              };
+            }
+            if (err.status === 404 && err.code === 'session_not_found') {
+              removeSessionMeta(target.sessionId, target.scope);
+              if (target.scope) {
+                deletedCaseKeys.add(`${target.scope.caseId}:${target.scope.branch}:${target.sessionId}`);
+              } else {
+                deletedScratch.add(target.sessionId);
+              }
+              continue;
+            }
+            if (err.status === 405 || (err.status === 404 && !err.code)) {
+              const msg = '当前 clinical-os 后端版本暂不支持删除会话，请升级核心服务后再试。';
+              return { ok: false, deletedCount, error: msg };
+            }
+          }
+          const msg = err instanceof Error ? err.message : '删除会话失败';
+          return { ok: false, deletedCount, error: msg };
+        }
+      }
+
+      if (deletedScratch.size > 0) {
+        setUnassignedSessions((prev) => prev.filter((id) => !deletedScratch.has(id)));
+      }
+      if (deletedCaseKeys.size > 0 && activeCaseIdRef.current && activeBranchRef.current) {
+        const cid = activeCaseIdRef.current;
+        const br = activeBranchRef.current;
+        setBranchSessions((prev) => prev.filter((id) => !deletedCaseKeys.has(`${cid}:${br}:${id}`)));
+      }
+      if (activeDeleted) {
+        if (activeCaseIdRef.current && activeBranchRef.current) {
+          dispatch({
+            type: 'SET_ACTIVE_THREAD',
+            threadKey: makeCaseThreadKey(activeCaseIdRef.current, activeBranchRef.current, null),
+            sessionId: null,
+          });
+        } else {
+          dispatch({
+            type: 'SET_ACTIVE_THREAD',
+            threadKey: makeUnassignedThreadKey(null),
+            sessionId: null,
+          });
+        }
+      }
+      return { ok: true, deletedCount };
+    },
+    [baseUrl, dispatch, appState.activeThreadKey, appState.threads],
+  );
+
+  const exportSessionsMarkdown = useCallback(
+    async (targets: SessionActionTarget[]): Promise<{ ok: boolean; error?: string }> => {
+      if (targets.length === 0) return { ok: true };
+      try {
+        const chunks: string[] = [];
+        for (const target of targets) {
+          const apiScope: SessionScope | undefined = target.scope
+            ? target.scope.branch === 'main'
+              ? { case_id: target.scope.caseId }
+              : { case_id: target.scope.caseId, branch: target.scope.branch }
+            : undefined;
+          const detail = await getSession(target.sessionId, apiScope, baseUrl);
+          chunks.push(
+            formatTranscriptToMarkdown(
+              target.label?.trim() || target.sessionId,
+              target.sessionId,
+              detail.records,
+            ),
+          );
+        }
+        const markdown = chunks.join('\n\n---\n\n');
+        const safeSingleName =
+          (targets[0]?.label?.trim() || targets[0]?.sessionId || 'session')
+            .replace(/[\\/:*?"<>|]/g, '_')
+            .slice(0, 48);
+        const filename =
+          targets.length === 1
+            ? `${safeSingleName}.md`
+            : `clinical-sessions-${new Date().toISOString().slice(0, 10)}.md`;
+
+        if (typeof window !== 'undefined' && typeof Blob !== 'undefined' && URL.createObjectURL) {
+          const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '导出会话失败';
+        return { ok: false, error: msg };
+      }
+    },
+    [baseUrl],
+  );
+
+  // Background low-concurrency prefetch of human-readable titles for sessions missing cached autoTitle.
+  useEffect(() => {
+    if (connectionStatus !== 'online') return;
+
+    const pending: Array<{
+      sessionId: string;
+      scope?: { caseId: string; branch: string };
+      cacheKey: string;
+    }> = [];
+
+    for (const sid of unassignedSessions) {
+      const cacheKey = getSessionCacheKey(sid);
+      if (!sessionSummaries[cacheKey] && !fetchedSummaryKeysRef.current.has(cacheKey)) {
+        pending.push({ sessionId: sid, cacheKey });
+      }
+    }
+
+    if (activeCaseId && activeBranch) {
+      const scope = { caseId: activeCaseId, branch: activeBranch };
+      for (const sid of branchSessions) {
+        const cacheKey = getSessionCacheKey(sid, activeCaseId, activeBranch);
+        if (!sessionSummaries[cacheKey] && !fetchedSummaryKeysRef.current.has(cacheKey)) {
+          pending.push({ sessionId: sid, scope, cacheKey });
+        }
+      }
+    }
+
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    let cursor = 0;
+    const CONCURRENCY = 3;
+
+    const worker = async () => {
+      while (!cancelled) {
+        const idx = cursor++;
+        const item = pending[idx];
+        if (!item) return;
+        fetchedSummaryKeysRef.current.add(item.cacheKey);
+
+        const apiScope: SessionScope | undefined = item.scope
+          ? item.scope.branch === 'main'
+            ? { case_id: item.scope.caseId }
+            : { case_id: item.scope.caseId, branch: item.scope.branch }
+          : undefined;
+
+        try {
+          const detail = await getSession(item.sessionId, apiScope, baseUrl);
+          if (cancelled) return;
+          const summary = summarizeRecords(detail.records);
+          if (summary) {
+            setSessionSummaries((prev) =>
+              prev[item.cacheKey] === summary ? prev : { ...prev, [item.cacheKey]: summary },
+            );
+          }
+        } catch {
+          // Non-fatal: leave raw sessionId fallback if backend endpoint is unavailable
+        }
+      }
+    };
+
+    const workers = Array.from({ length: Math.min(CONCURRENCY, pending.length) }, () => worker());
+    void Promise.allSettled(workers);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBranch, activeCaseId, baseUrl, branchSessions, connectionStatus, sessionSummaries, unassignedSessions]);
+
   const isReadOnlyNoKey = Boolean(
     health &&
       providerConfig &&
@@ -840,6 +1077,8 @@ export function useWorkspaceController() {
     registerSessionId,
     startNewUnassignedSession,
     selectSession,
+    deleteSessions,
+    exportSessionsMarkdown,
     handleMergeSucceeded,
     getSessionSummary: (sessionId: string, caseId?: string, branch?: string) =>
       sessionSummaries[getSessionCacheKey(sessionId, caseId, branch)] ?? null,

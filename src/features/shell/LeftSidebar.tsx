@@ -1,22 +1,39 @@
 import {
   AlertTriangle,
   BookOpen,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
+  Copy,
+  Download,
   FolderOpen,
   MessageSquarePlus,
+  MoreHorizontal,
   PanelLeftClose,
+  Pencil,
+  Pin,
+  PinOff,
   Plus,
   Puzzle,
   RefreshCw,
   Settings,
+  Square,
+  Trash2,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { getBrandingConfig } from '../../config/branding';
 import { DEFAULT_BASE_URL, isInsecureRemoteHttp } from '../../config/connection';
 import { isMacDesktop } from '../../desktop/bridge';
 import type { CaseSummary, HealthResponse } from '../../transport/types';
-import type { ConnectionStatus } from './useWorkspaceController';
+import {
+  loadSessionMetaMap,
+  makeSessionMetaKey,
+  setSessionCustomTitle,
+  setSessionPinned,
+  sortSessionsWithPins,
+  type SessionMetaEntry,
+} from './sessionMeta';
+import type { ConnectionStatus, SessionActionTarget } from './useWorkspaceController';
 
 export interface LeftSidebarProps {
   collapsed: boolean;
@@ -37,10 +54,20 @@ export interface LeftSidebarProps {
   onSelectCase: (caseId: string) => void;
   onCreateCase: (name: string) => Promise<{ ok: boolean; error?: string }>;
   onSelectSession: (sessionId: string, scope?: { caseId: string; branch: string }) => void;
+  onDeleteSessions?: (
+    targets: SessionActionTarget[],
+  ) => Promise<{ ok: boolean; deletedCount: number; error?: string }>;
+  onExportSessions?: (targets: SessionActionTarget[]) => Promise<{ ok: boolean; error?: string }>;
   onReconnect: (nextUrl: string) => void;
   onOpenSourcesMounts?: () => void;
   onOpenPlugins?: () => void;
   onOpenSettings?: () => void;
+}
+
+interface SessionMenuState {
+  x: number;
+  y: number;
+  target: SessionActionTarget;
 }
 
 export function LeftSidebar({
@@ -62,6 +89,8 @@ export function LeftSidebar({
   onSelectCase,
   onCreateCase,
   onSelectSession,
+  onDeleteSessions,
+  onExportSessions,
   onReconnect,
   onOpenSourcesMounts,
   onOpenPlugins,
@@ -74,13 +103,325 @@ export function LeftSidebar({
   const [createError, setCreateError] = useState<string | null>(null);
   const [submittingCase, setSubmittingCase] = useState(false);
 
+  const [sessionMetaMap, setSessionMetaMap] = useState<Record<string, SessionMetaEntry>>(() =>
+    loadSessionMetaMap(),
+  );
+  const [contextMenu, setContextMenu] = useState<SessionMenuState | null>(null);
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [selectedSessionMap, setSelectedSessionMap] = useState<Record<string, SessionActionTarget>>(
+    {},
+  );
+  const [confirmDeleteTargets, setConfirmDeleteTargets] = useState<SessionActionTarget[] | null>(
+    null,
+  );
+  const [deleting, setDeleting] = useState(false);
+  const [actionHint, setActionHint] = useState<string | null>(null);
+
   const [connPopoverOpen, setConnPopoverOpen] = useState(false);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setDraftUrl(baseUrl);
   }, [baseUrl]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setContextMenu(null);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (!actionHint) return;
+    const timer = window.setTimeout(() => setActionHint(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [actionHint]);
+
+  const sortedUnassignedSessions = useMemo(
+    () => sortSessionsWithPins(unassignedSessions, sessionMetaMap),
+    [unassignedSessions, sessionMetaMap],
+  );
+
+  const sortedBranchSessions = useMemo(
+    () =>
+      activeCaseId && activeBranch
+        ? sortSessionsWithPins(branchSessions, sessionMetaMap, {
+            caseId: activeCaseId,
+            branch: activeBranch,
+          })
+        : branchSessions,
+    [activeBranch, activeCaseId, branchSessions, sessionMetaMap],
+  );
+
+  const selectedTargets = useMemo(
+    () => Object.values(selectedSessionMap),
+    [selectedSessionMap],
+  );
+
+  const resolveSessionLabel = (
+    sessionId: string,
+    scope?: { caseId: string; branch: string },
+  ): string => {
+    const meta = sessionMetaMap[makeSessionMetaKey(sessionId, scope)];
+    if (meta?.title) return meta.title;
+    return getSessionSummary(sessionId, scope?.caseId, scope?.branch) ?? sessionId;
+  };
+
+  const openSessionContextMenu = (
+    e: ReactMouseEvent,
+    target: SessionActionTarget,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuWidth = 176;
+    const menuHeight = 224;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const x = Math.max(8, Math.min(e.clientX, vw - menuWidth - 8));
+    const y = Math.max(8, Math.min(e.clientY, vh - menuHeight - 8));
+    setContextMenu({ x, y, target });
+  };
+
+  const toggleSelectTarget = (target: SessionActionTarget) => {
+    const key = makeSessionMetaKey(target.sessionId, target.scope);
+    setSelectedSessionMap((prev) => {
+      const next = { ...prev };
+      if (key in next) {
+        delete next[key];
+      } else {
+        next[key] = target;
+      }
+      return next;
+    });
+  };
+
+  const enterMultiSelectWith = (target?: SessionActionTarget) => {
+    setMultiSelectMode(true);
+    if (target) {
+      const key = makeSessionMetaKey(target.sessionId, target.scope);
+      setSelectedSessionMap((prev) => ({ ...prev, [key]: target }));
+    }
+  };
+
+  const exitMultiSelect = () => {
+    setMultiSelectMode(false);
+    setSelectedSessionMap({});
+    setConfirmDeleteTargets(null);
+  };
+
+  const startRename = (target: SessionActionTarget) => {
+    const key = makeSessionMetaKey(target.sessionId, target.scope);
+    setRenamingKey(key);
+    setRenameDraft(resolveSessionLabel(target.sessionId, target.scope));
+    setContextMenu(null);
+  };
+
+  const commitRename = (target: SessionActionTarget) => {
+    const nextMap = setSessionCustomTitle(target.sessionId, renameDraft, target.scope);
+    setSessionMetaMap(nextMap);
+    setRenamingKey(null);
+  };
+
+  const handleTogglePin = (target: SessionActionTarget) => {
+    const key = makeSessionMetaKey(target.sessionId, target.scope);
+    const currentlyPinned = Boolean(sessionMetaMap[key]?.pinned);
+    setSessionMetaMap(setSessionPinned(target.sessionId, !currentlyPinned, target.scope));
+    setContextMenu(null);
+  };
+
+  const handleCopySessionId = async (sessionId: string) => {
+    setContextMenu(null);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(sessionId);
+        setActionHint('已复制会话 ID');
+      }
+    } catch {
+      setActionHint('复制失败，请手动复制');
+    }
+  };
+
+  const handleExportTargets = async (targets: SessionActionTarget[]) => {
+    setContextMenu(null);
+    if (!onExportSessions || targets.length === 0) return;
+    const res = await onExportSessions(targets);
+    if (res.ok) {
+      setActionHint(targets.length === 1 ? '已导出会话 Markdown' : `已导出 ${targets.length} 条会话`);
+    }
+  };
+
+  const handleBatchPin = () => {
+    if (selectedTargets.length === 0) return;
+    let nextMap = sessionMetaMap;
+    const allPinned = selectedTargets.every(
+      (t) => nextMap[makeSessionMetaKey(t.sessionId, t.scope)]?.pinned,
+    );
+    for (const target of selectedTargets) {
+      nextMap = setSessionPinned(target.sessionId, !allPinned, target.scope);
+    }
+    setSessionMetaMap(nextMap);
+    setActionHint(allPinned ? '已取消置顶所选会话' : `已置顶 ${selectedTargets.length} 条会话`);
+  };
+
+  const handleExecuteDelete = async () => {
+    if (!confirmDeleteTargets || !onDeleteSessions || deleting) return;
+    setDeleting(true);
+    const res = await onDeleteSessions(confirmDeleteTargets);
+    setDeleting(false);
+    setConfirmDeleteTargets(null);
+    if (res.ok) {
+      setSessionMetaMap(loadSessionMetaMap());
+      setActionHint(`已删除 ${res.deletedCount} 条会话`);
+      if (multiSelectMode) {
+        exitMultiSelect();
+      }
+    } else if (res.error) {
+      setActionHint(res.error);
+    }
+  };
+
+  const renderSessionRow = (
+    sid: string,
+    scope?: { caseId: string; branch: string },
+    compactCaseChild = false,
+  ) => {
+    const metaKey = makeSessionMetaKey(sid, scope);
+    const isPinned = Boolean(sessionMetaMap[metaKey]?.pinned);
+    const label = resolveSessionLabel(sid, scope);
+    const target: SessionActionTarget = { sessionId: sid, label, scope };
+    const isActive = scope
+      ? activeCaseId === scope.caseId && activeBranch === scope.branch && activeSessionId === sid
+      : activeCaseId === null && activeSessionId === sid;
+    const isChecked = metaKey in selectedSessionMap;
+    const isRenaming = renamingKey === metaKey;
+
+    if (isRenaming) {
+      return (
+        <form
+          key={sid}
+          onSubmit={(e) => {
+            e.preventDefault();
+            commitRename(target);
+          }}
+          className="px-1 py-0.5"
+        >
+          <input
+            type="text"
+            aria-label="重命名会话"
+            value={renameDraft}
+            autoFocus
+            onChange={(e) => setRenameDraft(e.target.value)}
+            onBlur={() => commitRename(target)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setRenamingKey(null);
+              }
+            }}
+            className="w-full px-2 py-1 text-xs outline-none"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-strong)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--ink-primary)',
+            }}
+          />
+        </form>
+      );
+    }
+
+    return (
+      <div
+        key={sid}
+        onContextMenu={(e) => openSessionContextMenu(e, target)}
+        className="group relative flex items-center gap-1"
+        style={{
+          backgroundColor: isChecked || isActive ? 'var(--bg-selection)' : 'transparent',
+          borderRadius: 'var(--radius-sm)',
+        }}
+      >
+        {multiSelectMode && (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isChecked}
+            aria-label={`选择会话 ${label}`}
+            onClick={() => toggleSelectTarget(target)}
+            className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: isChecked ? 'var(--ink-primary)' : 'var(--ink-muted)' }}
+          >
+            {isChecked ? (
+              <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Square className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={(e) => {
+            if (multiSelectMode || e.ctrlKey || e.metaKey) {
+              if (!multiSelectMode) {
+                enterMultiSelectWith(target);
+              } else {
+                toggleSelectTarget(target);
+              }
+              return;
+            }
+            onSelectSession(sid, scope);
+          }}
+          className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
+          style={{
+            borderRadius: 'var(--radius-sm)',
+            color: isActive ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+            paddingBlock: compactCaseChild ? '4px' : 'var(--space-sidebar-row-y)',
+            fontSize: compactCaseChild ? '11px' : 'var(--font-size-sidebar)',
+          }}
+          title={sid}
+        >
+          {isPinned && (
+            <Pin
+              className="h-3 w-3 shrink-0"
+              style={{ color: 'var(--ink-muted)' }}
+              aria-hidden="true"
+            />
+          )}
+          <span className="truncate">{label}</span>
+        </button>
+
+        {!multiSelectMode && (
+          <button
+            type="button"
+            aria-label={`会话 ${label} 更多操作`}
+            title="更多操作（或右键点击）"
+            onClick={(e) => openSessionContextMenu(e, target)}
+            className="mr-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-[var(--bg-hover)] focus:opacity-100 group-hover:opacity-100"
+            style={{ color: 'var(--ink-muted)' }}
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    );
+  };
 
   useEffect(() => {
     if (!connPopoverOpen) return;
@@ -395,7 +736,7 @@ export function LeftSidebar({
                           >
                             加载分支会话…
                           </p>
-                        ) : branchSessions.length === 0 ? (
+                        ) : sortedBranchSessions.length === 0 ? (
                           <p
                             className="px-2 py-1 text-[11px]"
                             style={{ color: 'var(--ink-muted)' }}
@@ -403,36 +744,9 @@ export function LeftSidebar({
                             当前草稿暂无会话
                           </p>
                         ) : (
-                          branchSessions.map((sid) => {
-                            const selected = activeSessionId === sid;
-                            const label =
-                              getSessionSummary(sid, item.case_id, activeBranch) ?? sid;
-                            return (
-                              <button
-                                key={sid}
-                                type="button"
-                                onClick={() =>
-                                  onSelectSession(sid, {
-                                    caseId: item.case_id,
-                                    branch: activeBranch,
-                                  })
-                                }
-                                className="block w-full truncate px-2 py-1 text-left text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
-                                style={{
-                                  backgroundColor: selected
-                                    ? 'var(--bg-selection)'
-                                    : 'transparent',
-                                  borderRadius: 'var(--radius-sm)',
-                                  color: selected
-                                    ? 'var(--ink-primary)'
-                                    : 'var(--ink-secondary)',
-                                }}
-                                title={sid}
-                              >
-                                {label}
-                              </button>
-                            );
-                          })
+                          sortedBranchSessions.map((sid) =>
+                            renderSessionRow(sid, { caseId: item.case_id, branch: activeBranch }, true),
+                          )
                         )}
                       </div>
                     )}
@@ -445,46 +759,286 @@ export function LeftSidebar({
 
         {/* Unassigned scratch sessions */}
         <section aria-label="未分组 (纯问答)">
-          <h2
-            className="mb-1 px-1.5 text-[11px] font-medium tracking-wide"
-            style={{ color: 'var(--ink-muted)' }}
-          >
-            未分组 (纯问答)
-          </h2>
+          <div className="mb-1 flex items-center justify-between px-1.5">
+            <h2
+              className="text-[11px] font-medium tracking-wide"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              未分组 (纯问答)
+            </h2>
+            {(sortedUnassignedSessions.length > 0 || sortedBranchSessions.length > 0) && (
+              <button
+                type="button"
+                onClick={() => (multiSelectMode ? exitMultiSelect() : setMultiSelectMode(true))}
+                aria-pressed={multiSelectMode}
+                className="rounded px-1.5 py-0.5 text-[10px] transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  color: multiSelectMode ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                  backgroundColor: multiSelectMode ? 'var(--bg-selection)' : 'transparent',
+                }}
+              >
+                {multiSelectMode ? '完成' : '多选'}
+              </button>
+            )}
+          </div>
 
-          {unassignedSessions.length === 0 ? (
+          {sortedUnassignedSessions.length === 0 ? (
             <p className="px-2 py-1 text-xs" style={{ color: 'var(--ink-muted)' }}>
               暂无纯问答记录
             </p>
           ) : (
             <ul className="space-y-0.5">
-              {unassignedSessions.map((sid) => {
-                const selected = activeCaseId === null && activeSessionId === sid;
-                const label = getSessionSummary(sid) ?? sid;
-                return (
-                  <li key={sid}>
-                    <button
-                      type="button"
-                      onClick={() => onSelectSession(sid)}
-                      className="block w-full truncate px-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                      style={{
-                        backgroundColor: selected ? 'var(--bg-selection)' : 'transparent',
-                        borderRadius: 'var(--radius-sm)',
-                        color: selected ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                        paddingBlock: 'var(--space-sidebar-row-y)',
-                        fontSize: 'var(--font-size-sidebar)',
-                      }}
-                      title={sid}
-                    >
-                      {label}
-                    </button>
-                  </li>
-                );
-              })}
+              {sortedUnassignedSessions.map((sid) => (
+                <li key={sid}>{renderSessionRow(sid, undefined, false)}</li>
+              ))}
             </ul>
           )}
         </section>
       </div>
+
+      {/* Transient non-blocking feedback hint */}
+      {actionHint && (
+        <div
+          role="status"
+          className="mx-2.5 mb-1.5 px-2.5 py-1.5 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-hairline)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          {actionHint}
+        </div>
+      )}
+
+      {/* Confirm delete inline bar */}
+      {confirmDeleteTargets && confirmDeleteTargets.length > 0 && (
+        <div
+          role="alertdialog"
+          aria-label="确认删除会话"
+          className="mx-2.5 mb-1.5 space-y-2 p-2.5 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--color-fail-border)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--ink-primary)',
+          }}
+        >
+          <p className="leading-snug">
+            确认删除{confirmDeleteTargets.length === 1 ? '这条会话' : `选中的 ${confirmDeleteTargets.length} 条会话`}？仅删除仓外对话记录，不影响正式病历。
+          </p>
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setConfirmDeleteTargets(null)}
+              className="px-2 py-1 text-[11px]"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleExecuteDelete()}
+              className="px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+              style={{
+                backgroundColor: 'var(--color-fail)',
+                color: 'var(--ink-on-accent)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+            >
+              {deleting ? '删除中…' : '确认删除'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Batch multi-select toolbar */}
+      {multiSelectMode && (
+        <div
+          role="toolbar"
+          aria-label="会话批量操作"
+          className="mx-2.5 mb-1.5 space-y-1.5 p-2 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-hairline)',
+            borderRadius: 'var(--radius-sm)',
+          }}
+        >
+          <div className="flex items-center justify-between">
+            <span style={{ color: 'var(--ink-secondary)' }}>已选 {selectedTargets.length} 项</span>
+            <button
+              type="button"
+              onClick={exitMultiSelect}
+              className="text-[11px]"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              取消
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              disabled={selectedTargets.length === 0}
+              onClick={handleBatchPin}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              style={{
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--ink-secondary)',
+              }}
+            >
+              <Pin className="h-3 w-3" aria-hidden="true" />
+              <span>置顶</span>
+            </button>
+            {onExportSessions && (
+              <button
+                type="button"
+                disabled={selectedTargets.length === 0}
+                onClick={() => void handleExportTargets(selectedTargets)}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                style={{
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                <Download className="h-3 w-3" aria-hidden="true" />
+                <span>导出</span>
+              </button>
+            )}
+            {onDeleteSessions && (
+              <button
+                type="button"
+                disabled={selectedTargets.length === 0}
+                onClick={() => setConfirmDeleteTargets(selectedTargets)}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                style={{
+                  border: '1px solid var(--color-fail-border)',
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--color-fail)',
+                }}
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                <span>删除</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Session right-click / overflow context menu */}
+      {contextMenu && (
+        <div
+          ref={contextMenuRef}
+          role="menu"
+          aria-label="会话操作菜单"
+          className="fixed z-50 w-44 p-1 text-xs"
+          style={{
+            left: `${contextMenu.x}px`,
+            top: `${contextMenu.y}px`,
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-hairline)',
+            borderRadius: 'var(--radius-md)',
+            boxShadow: 'var(--shadow-popover)',
+            color: 'var(--ink-primary)',
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => startRename(contextMenu.target)}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ borderRadius: 'var(--radius-sm)' }}
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>重命名</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => handleTogglePin(contextMenu.target)}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ borderRadius: 'var(--radius-sm)' }}
+          >
+            {sessionMetaMap[
+              makeSessionMetaKey(contextMenu.target.sessionId, contextMenu.target.scope)
+            ]?.pinned ? (
+              <>
+                <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>取消置顶</span>
+              </>
+            ) : (
+              <>
+                <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>置顶当前会话</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void handleCopySessionId(contextMenu.target.sessionId)}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ borderRadius: 'var(--radius-sm)' }}
+          >
+            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>复制会话 ID</span>
+          </button>
+
+          {onExportSessions && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void handleExportTargets([contextMenu.target])}
+              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ borderRadius: 'var(--radius-sm)' }}
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>导出 Markdown</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const t = contextMenu.target;
+              setContextMenu(null);
+              enterMultiSelectWith(t);
+            }}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ borderRadius: 'var(--radius-sm)' }}
+          >
+            <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>多选会话</span>
+          </button>
+
+          {onDeleteSessions && (
+            <>
+              <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const t = contextMenu.target;
+                  setContextMenu(null);
+                  setConfirmDeleteTargets([t]);
+                }}
+                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ borderRadius: 'var(--radius-sm)', color: 'var(--color-fail)' }}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>删除</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Bottom hairline + neutral connection capsule & settings entry */}
       <div

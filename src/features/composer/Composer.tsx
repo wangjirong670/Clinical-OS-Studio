@@ -11,7 +11,8 @@ import {
 } from 'react';
 import { ContextRing } from '../../components/ContextRing';
 import { getPolicyConfig, type ComposerSkillChip } from '../../config/policy';
-import type { BranchInfo } from '../../transport/types';
+import { useActiveThread } from '../../state/store';
+import type { BranchInfo, ReasoningEffort } from '../../transport/types';
 import { AttachmentStrip } from './AttachmentStrip';
 import { CompletionPopover } from './CompletionPopover';
 import { makeClipboardImageFilename, useAttachmentManager } from './useAttachmentManager';
@@ -32,6 +33,7 @@ export interface ComposerProps {
   inputModalities?: string[];
   contextWindowTokens?: number | null;
   autoCompactPercent?: number;
+  defaultReasoningEffort?: ReasoningEffort | null;
   disabledReadOnly?: boolean;
   onEnsureWorkBranch: (
     caseId: string,
@@ -135,6 +137,13 @@ async function readDirectoryFilesRecursive(
   return collected;
 }
 
+const EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  off: '关闭',
+  low: '低',
+  medium: '中',
+  high: '高',
+};
+
 export function Composer({
   baseUrl,
   activeCaseId,
@@ -144,14 +153,20 @@ export function Composer({
   inputModalities,
   contextWindowTokens,
   autoCompactPercent = 80,
+  defaultReasoningEffort = null,
   disabledReadOnly = false,
   onEnsureWorkBranch,
   onSessionRegistered,
 }: ComposerProps) {
+  const [effortOverride, setEffortOverride] = useState<ReasoningEffort | null>(null);
+  const isAnthropic = provider === 'anthropic-messages';
+  const activeThread = useActiveThread();
   const composer = useComposerController({
     baseUrl,
     activeCaseId,
     activeBranch,
+    reasoningEffortOverride: isAnthropic ? null : effortOverride,
+    defaultReasoningEffort,
     onEnsureWorkBranch,
     onSessionRegistered,
   });
@@ -777,11 +792,49 @@ export function Composer({
               </span>
             )}
 
+            <select
+              aria-label="思考强度"
+              value={isAnthropic ? '' : (effortOverride ?? '')}
+              disabled={composer.isStreaming || disabledReadOnly || isAnthropic}
+              title={
+                isAnthropic
+                  ? '当前协议（Anthropic Messages）安全忽略思考强度'
+                  : '单次对话思考强度（不修改全局设置）'
+              }
+              onChange={(e) => {
+                const v = e.target.value;
+                setEffortOverride(
+                  v === 'off' || v === 'low' || v === 'medium' || v === 'high' ? v : null,
+                );
+              }}
+              className="rounded-full px-2 py-0.5 text-[11px] outline-none transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+              style={{
+                backgroundColor: 'transparent',
+                color: 'var(--ink-secondary)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <option value="">
+                {isAnthropic
+                  ? '思考 · 协议忽略'
+                  : defaultReasoningEffort
+                    ? `思考 · 默认(${EFFORT_LABELS[defaultReasoningEffort]})`
+                    : '思考 · 默认'}
+              </option>
+              <option value="off">思考 · 关闭</option>
+              <option value="low">思考 · 低</option>
+              <option value="medium">思考 · 中</option>
+              <option value="high">思考 · 高</option>
+            </select>
+
             <ContextRing
               usage={composer.usage}
               provider={provider}
               contextWindowTokens={contextWindowTokens}
               autoCompactPercent={autoCompactPercent}
+              compactionCount={
+                activeThread.messages.filter((m) => m.kind === 'compaction_divider').length
+              }
               disabled={composer.isStreaming || disabledReadOnly}
               compacting={composer.compacting}
               onCompact={() => void composer.handleCompact()}

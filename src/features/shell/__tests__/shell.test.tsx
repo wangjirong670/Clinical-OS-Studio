@@ -439,10 +439,10 @@ describe('S3 AppShell & ConnectionCard', () => {
 
     expect(await screen.findByRole('button', { name: '张某某' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '李某某' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'scratch-alpha' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'scratch-alpha' }));
-    expect(await screen.findByRole('button', { name: '心衰指南利尿剂起始剂量' })).toBeInTheDocument();
+    // Auto-prefetches human-readable summary in memory without writing clinical text to localStorage
+    const scratchBtn = await screen.findByRole('button', { name: '心衰指南利尿剂起始剂量' });
+    fireEvent.click(scratchBtn);
+    expect(screen.getByRole('button', { name: '心衰指南利尿剂起始剂量' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '张某某' }));
     expect(await screen.findByRole('button', { name: 'zhang-draft-s1' })).toBeInTheDocument();
@@ -894,5 +894,121 @@ describe('S3 AppShell & ConnectionCard', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByLabelText('临床记录类型')).toHaveValue('correction');
     expect(within(dialog).getByLabelText('被冲正历史记录')).toHaveValue(targetOid);
+  });
+
+  it('supports session right-click menu (rename, pin, delete) and multi-select batch delete without faking on 404', async () => {
+    const deletedUrls: string[] = [];
+    let allowDelete = false;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/workspace/status')) {
+        return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });
+      }
+      if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, files: [] });
+      if (url.endsWith('/api/sessions') && method === 'GET') {
+        return jsonResponse({ ok: true, sessions: ['sess-a', 'sess-b'] });
+      }
+      if (url.includes('/api/sessions/') && method === 'DELETE') {
+        deletedUrls.push(url);
+        if (!allowDelete) {
+          return jsonResponse({ ok: false, error: 'not found' }, 404);
+        }
+        return jsonResponse({ ok: true, session_id: 'deleted', deleted: true }, 200);
+      }
+      return jsonResponse({ ok: false, error: `Unexpected ${method} ${url}` }, 404);
+    });
+
+    render(<App />);
+
+    const sessABtn = await screen.findByRole('button', { name: 'sess-a' });
+    const sessBBtn = await screen.findByRole('button', { name: 'sess-b' });
+
+    // 1. Right-click sess-b -> pin -> moves ahead of sess-a
+    fireEvent.contextMenu(sessBBtn);
+    const menu = await screen.findByRole('menu', { name: '会话操作菜单' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '置顶当前会话' }));
+
+    const scratchSection = screen.getByLabelText('未分组 (纯问答)');
+    const itemsAfterPin = within(scratchSection).getAllByRole('listitem');
+    expect(within(itemsAfterPin[0]!).getByText('sess-b')).toBeInTheDocument();
+
+    // 2. Right-click sess-a -> rename
+    fireEvent.contextMenu(sessABtn);
+    const menu2 = await screen.findByRole('menu', { name: '会话操作菜单' });
+    fireEvent.click(within(menu2).getByRole('menuitem', { name: '重命名' }));
+    const renameInput = screen.getByLabelText('重命名会话');
+    fireEvent.change(renameInput, { target: { value: '高血压初诊沟通' } });
+    fireEvent.submit(renameInput.closest('form')!);
+    expect(screen.getByRole('button', { name: '高血压初诊沟通' })).toBeInTheDocument();
+
+    // 3. Delete when backend returns 404 -> honest error, never fake-removes session
+    fireEvent.contextMenu(screen.getByRole('button', { name: '高血压初诊沟通' }));
+    const menu3 = await screen.findByRole('menu', { name: '会话操作菜单' });
+    fireEvent.click(within(menu3).getByRole('menuitem', { name: '删除' }));
+    const confirmBar = await screen.findByRole('alertdialog', { name: '确认删除会话' });
+    fireEvent.click(within(confirmBar).getByRole('button', { name: '确认删除' }));
+    expect(await screen.findByText(/后端版本暂不支持删除会话/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '高血压初诊沟通' })).toBeInTheDocument();
+
+    // 4. Multi-select batch delete when backend supports DELETE
+    allowDelete = true;
+    fireEvent.click(screen.getByRole('button', { name: '多选' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择会话 sess-b' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择会话 高血压初诊沟通' }));
+
+    const batchBar = screen.getByRole('toolbar', { name: '会话批量操作' });
+    expect(within(batchBar).getByText('已选 2 项')).toBeInTheDocument();
+    fireEvent.click(within(batchBar).getByRole('button', { name: '删除' }));
+    const confirmBatch = await screen.findByRole('alertdialog', { name: '确认删除会话' });
+    fireEvent.click(within(confirmBatch).getByRole('button', { name: '确认删除' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'sess-b' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '高血压初诊沟通' })).not.toBeInTheDocument();
+    });
+    expect(deletedUrls.some((u) => u.endsWith('/api/sessions/sess-a'))).toBe(true);
+    expect(deletedUrls.some((u) => u.endsWith('/api/sessions/sess-b'))).toBe(true);
+  });
+
+  it('auto-prefetches and caches human-readable session titles on initial load without clicking', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/workspace/status')) {
+        return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });
+      }
+      if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, files: [] });
+      if (url.endsWith('/api/sessions')) {
+        return jsonResponse({ ok: true, sessions: ['sess-auto-1'] });
+      }
+      if (url.endsWith('/api/sessions/sess-auto-1')) {
+        return jsonResponse({
+          ok: true,
+          session_id: 'sess-auto-1',
+          records: [
+            {
+              type: 'user_msg',
+              content: '患者反复胸闷三天伴轻度气促',
+              timestamp: '2026-12-19T02:00:00Z',
+            },
+          ],
+          parse_errors: 0,
+        });
+      }
+      return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
+    });
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole('button', { name: '患者反复胸闷三天伴轻度气促' }),
+    ).toBeInTheDocument();
   });
 });

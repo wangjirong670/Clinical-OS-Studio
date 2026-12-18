@@ -271,7 +271,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     expect(within(nav).queryByText('当前草稿暂无会话')).not.toBeInTheDocument();
   });
 
-  it('ContextRing displays unknown (—) when usage/window missing and triggers compactSession on click', async () => {
+  it('ContextRing displays unknown (—) when usage/window missing, opens breakdown popover on click, and compacts from popover footer', async () => {
     const onCompact = vi.fn();
 
     const { rerender } = render(
@@ -311,11 +311,18 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
           cacheWriteTokens: null,
         }}
         contextWindowTokens={128000}
+        compactionCount={1}
         onCompact={onCompact}
       />,
     );
     expect(screen.getByText('47%')).toBeInTheDocument();
+    // Clicking ring opens popover instead of triggering compact directly
     fireEvent.click(screen.getByRole('button', { name: /上下文水位 47%/ }));
+    expect(onCompact).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: '上下文使用情况' });
+    expect(within(dialog).getByText('已压缩 1 次')).toBeInTheDocument();
+    expect(within(dialog).getByText(/已使用 46\.9%/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '压缩上下文' }));
     expect(onCompact).toHaveBeenCalledTimes(1);
 
     // Anthropic prompt tokens include input + cache_read + cache_write (10000 + 40000 + 14000 = 64000 -> 50%)
@@ -338,7 +345,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
 
     cleanup();
 
-    // End-to-end inside App: clicking ContextRing calls POST /api/sessions/compact and inserts divider
+    // End-to-end inside App: clicking ContextRing opens popover, then clicking compact button calls POST /api/sessions/compact
     let compactBody: Record<string, unknown> | null = null;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
@@ -368,6 +375,9 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     expect(ringBtn).toHaveTextContent('—');
 
     fireEvent.click(ringBtn);
+    expect(compactBody).toBeNull();
+    const popover = await screen.findByRole('dialog', { name: '上下文使用情况' });
+    fireEvent.click(within(popover).getByRole('button', { name: '压缩上下文' }));
     expect(await screen.findByText(/上下文已压缩（第 1 轮 · 折叠 4 条，保留 2 条）/)).toBeInTheDocument();
     expect(compactBody).toEqual({});
   });
@@ -458,7 +468,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('button', { name: '张某某' }));
-    const sessABtn = await screen.findByRole('button', { name: 'sess-a' });
+    const sessABtn = await screen.findByRole('button', { name: '线程A历史问题' });
     fireEvent.click(sessABtn);
     const viewport = screen.getByTestId('chat-scroll-viewport');
     expect(await within(viewport).findByText('线程A历史问题')).toBeInTheDocument();
@@ -470,7 +480,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     expect(await screen.findByText('线程A流式前半段')).toBeInTheDocument();
 
     // Switch to sess-b while sess-a is still streaming
-    fireEvent.click(screen.getByRole('button', { name: 'sess-b' }));
+    fireEvent.click(screen.getByRole('button', { name: '历史B问题' }));
     expect(await screen.findByText('历史B回答')).toBeInTheDocument();
     expect(streamASignal?.aborted).toBe(false);
 
@@ -643,5 +653,42 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     } finally {
       delete (window as unknown as Record<string, unknown>).__CLINICAL_OS_POLICY__;
     }
+  });
+
+  it('sends per-turn reasoning_effort override from Composer and disables selector on anthropic-messages', async () => {
+    const chatBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) {
+        return jsonResponse(makeMockHealth({ provider: 'openai-chat', reasoning_effort: 'high' }));
+      }
+      if (url.endsWith('/api/provider/config')) {
+        return jsonResponse(
+          makeMockProviderConfig({ provider: 'openai-chat', reasoning_effort: 'high' }),
+        );
+      }
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      if (url.endsWith('/api/chat')) {
+        chatBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(
+          `data: ${JSON.stringify({ type: 'content_delta', text: '收到' })}\n\ndata: ${JSON.stringify({ type: 'done' })}\n\n`,
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(<App />);
+    const effortSelect = await screen.findByLabelText('思考强度');
+    expect(effortSelect).not.toBeDisabled();
+    fireEvent.change(effortSelect, { target: { value: 'off' } });
+
+    const textarea = screen.getByLabelText('消息输入框');
+    fireEvent.change(textarea, { target: { value: '简单回答即可' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() => expect(chatBodies).toHaveLength(1));
+    expect(chatBodies[0]).toMatchObject({ reasoning_effort: 'off' });
   });
 });

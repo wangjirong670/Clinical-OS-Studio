@@ -2,6 +2,7 @@ import { buildQueryString, requestJson } from './client';
 import type {
   CompactRequest,
   CompactResponse,
+  DeleteSessionResponse,
   SessionDetailResponse,
   SessionScope,
   SessionsListResponse,
@@ -63,4 +64,18 @@ export async function compactSession(
     body: JSON.stringify(req),
     baseUrl,
   });
+}
+
+export async function deleteSession(
+  sessionId: string,
+  scope?: SessionScope,
+  baseUrl?: string,
+): Promise<DeleteSessionResponse> {
+  return requestJson<DeleteSessionResponse>(
+    `/api/sessions/${encodeURIComponent(sessionId)}${scopeQuery(scope)}`,
+    {
+      method: 'DELETE',
+      baseUrl,
+    },
+  );
 }

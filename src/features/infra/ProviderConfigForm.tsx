@@ -5,6 +5,7 @@ import type {
   ModelMetadata,
   ProviderConfig,
   ProviderKind,
+  ReasoningEffort,
 } from '../../transport/types';
 
 export interface ProviderConfigFormProps {
@@ -21,6 +22,21 @@ const PROVIDER_OPTIONS: Array<{ value: ProviderKind; label: string; hint: string
   { value: 'anthropic-messages', label: 'Anthropic Messages', hint: 'Claude 系列原生接口' },
   { value: 'mock', label: '本地演示模式（Mock）', hint: '无需密钥，仅用于界面体验与演练' },
 ];
+
+const REASONING_EFFORT_OPTIONS: Array<{ value: '' | ReasoningEffort; label: string }> = [
+  { value: '', label: '默认（跟随上游模型）' },
+  { value: 'off', label: '关闭（off）' },
+  { value: 'low', label: '低（low）' },
+  { value: 'medium', label: '中（medium）' },
+  { value: 'high', label: '高（high）' },
+];
+
+function normalizeReasoningEffort(raw?: string | null): ReasoningEffort | null {
+  if (raw === 'off' || raw === 'low' || raw === 'medium' || raw === 'high') {
+    return raw;
+  }
+  return null;
+}
 
 function normalizeProviderKind(raw?: string | null): ProviderKind {
   if (
@@ -83,6 +99,9 @@ export function ProviderConfigForm({
       ? initialConfig.input_modalities
       : ['text'],
   );
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort | null>(() =>
+    normalizeReasoningEffort(initialConfig?.reasoning_effort),
+  );
 
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
@@ -110,6 +129,7 @@ export function ProviderConfigForm({
         ? initialConfig.input_modalities
         : ['text'],
     );
+    setReasoningEffort(normalizeReasoningEffort(initialConfig.reasoning_effort));
     if (initialConfig.api_key_env) {
       setApiKeyEnv(initialConfig.api_key_env);
     }
@@ -230,6 +250,7 @@ export function ProviderConfigForm({
           max_tokens: Math.round(parsedMaxTokens),
           auto_compact_percent: Math.round(parsedCompactPct),
           input_modalities: inputModalities.length > 0 ? inputModalities : ['text'],
+          reasoning_effort: reasoningEffort,
         },
         baseUrl,
       );
@@ -492,6 +513,30 @@ export function ProviderConfigForm({
         </div>
       </div>
 
+      <div className="infra-field">
+        <label htmlFor="provider-reasoning-effort" className="infra-label">
+          默认思考强度
+        </label>
+        <select
+          id="provider-reasoning-effort"
+          className="infra-select"
+          value={reasoningEffort ?? ''}
+          disabled={locked || provider === 'anthropic-messages'}
+          onChange={(e) => setReasoningEffort(normalizeReasoningEffort(e.target.value))}
+        >
+          {REASONING_EFFORT_OPTIONS.map((opt) => (
+            <option key={opt.value || 'default'} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        {provider === 'anthropic-messages' && (
+          <p className="infra-muted">
+            当前协议（Anthropic Messages）安全忽略思考强度设置，避免多步工具调用异常。
+          </p>
+        )}
+      </div>
+
       {saveError && (
         <div className="infra-banner infra-banner--error" role="alert">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -500,7 +545,7 @@ export function ProviderConfigForm({
       )}
 
       {saveSuccess && (
-        <div className="infra-banner infra-banner--pass" role="status">
+        <div className="infra-banner infra-banner--neutral" role="status">
           <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{saveSuccess}</span>
         </div>
