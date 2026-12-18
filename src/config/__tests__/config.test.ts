@@ -14,9 +14,15 @@ import {
   setDrawerWidthPreference,
 } from '../connection';
 import {
+  DEFAULT_BRANDING_CONFIG,
+  getBrandingConfig,
+} from '../branding';
+import {
   DEFAULT_SEMANTIC_PALETTE,
   MIN_TEXT_CONTRAST_RATIO,
+  compositeOver,
   contrastRatio,
+  enforceRuntimeSemanticPalette,
   relativeLuminance,
   validateSemanticPalette,
 } from '../theme';
@@ -73,7 +79,7 @@ describe('theme semantic contrast safety lock', () => {
     expect(contrastRatio('#166534', '#166534')).toBeCloseTo(1, 5);
   });
 
-  it('accepts DEFAULT_SEMANTIC_PALETTE with >= 4.5:1 contrast on paper light surface', () => {
+  it('accepts DEFAULT_SEMANTIC_PALETTE with >= 4.5:1 contrast on BOTH canvas and tinted surfaces', () => {
     const result = validateSemanticPalette(DEFAULT_SEMANTIC_PALETTE);
     expect(result.valid).toBe(true);
     expect(result.errors).toEqual([]);
@@ -81,6 +87,33 @@ describe('theme semantic contrast safety lock', () => {
     expect(result.contrasts.unverified).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
     expect(result.contrasts.fail).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
     expect(result.contrasts.pureClinical).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(result.tintedContrasts.pass).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(result.tintedContrasts.unverified).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(result.tintedContrasts.fail).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(result.tintedContrasts.pureClinical).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(compositeOver('rgba(138, 79, 0, 0.09)', '#F6F6F5')).toBe('#ECE7DF');
+  });
+
+  it('rejects colors that pass canvas but fail on tinted background', () => {
+    const result = validateSemanticPalette({
+      ...DEFAULT_SEMANTIC_PALETTE,
+      unverified: '#9A5B00',
+      unverifiedBg: 'rgba(154, 91, 0, 0.25)',
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.includes('tinted surface'))).toBe(true);
+  });
+
+  it('restores safe defaults when runtime CSS variables fail WCAG validation', () => {
+    const el = document.createElement('div');
+    el.style.setProperty('--bg-canvas', '#F6F6F5');
+    el.style.setProperty('--color-unverified', '#FACC15');
+    const enforced = enforceRuntimeSemanticPalette(el);
+    expect(enforced.valid).toBe(false);
+    expect(enforced.restored).toContain('unverified');
+    expect(el.style.getPropertyValue('--color-unverified')).toBe(
+      DEFAULT_SEMANTIC_PALETTE.unverified,
+    );
   });
 
   it('rejects low-contrast semantic colors on paper surface', () => {
@@ -99,5 +132,25 @@ describe('theme semantic contrast safety lock', () => {
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.includes('too close'))).toBe(true);
+  });
+});
+
+describe('branding config', () => {
+  beforeEach(() => {
+    delete window.__CLINICAL_OS_BRANDING__;
+  });
+
+  it('returns defaults and applies declarative window/call overrides cleanly', () => {
+    expect(getBrandingConfig()).toEqual(DEFAULT_BRANDING_CONFIG);
+
+    window.__CLINICAL_OS_BRANDING__ = {
+      appName: '协和骨伤临床工作台',
+      welcomeTitle: '   ',
+    };
+    const merged = getBrandingConfig();
+    expect(merged.appName).toBe('协和骨伤临床工作台');
+    expect(merged.welcomeTitle).toBe(DEFAULT_BRANDING_CONFIG.welcomeTitle);
+
+    expect(getBrandingConfig({ appName: 'Override Name' }).appName).toBe('Override Name');
   });
 });

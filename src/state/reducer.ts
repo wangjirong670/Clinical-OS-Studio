@@ -4,6 +4,7 @@ import type {
   PreviewResponse,
   SessionRecord,
   StreamEvent,
+  StreamToolCall,
   VerifyReport,
 } from '../transport/types';
 import { extractAckBinding, isAckValid } from './gate';
@@ -16,15 +17,11 @@ import {
   type ThreadKey,
   type ThreadMessage,
   type ThreadState,
+  type ToolStep,
   type UsageSnapshot,
 } from './types';
 
-const WRITE_TOOL_NAMES = new Set([
-  'case_write',
-  'case_edit',
-  'write_file',
-  'edit_file',
-]);
+const WRITE_TOOL_NAMES = new Set(['case_write', 'case_edit']);
 
 export function createEmptyThreadState(key: ThreadKey, sessionId: string | null = null): ThreadState {
   return {
@@ -56,6 +53,12 @@ export function createInitialAppState(
 export type AppAction =
   | { type: 'SET_ACTIVE_THREAD'; threadKey: ThreadKey; sessionId?: string | null }
   | { type: 'SET_THREAD_SESSION_ID'; threadKey: ThreadKey; sessionId: string }
+  | {
+      type: 'MIGRATE_THREAD_SESSION';
+      fromThreadKey: ThreadKey;
+      toThreadKey: ThreadKey;
+      sessionId: string;
+    }
   | { type: 'SET_COMPOSER_DRAFT'; threadKey: ThreadKey; draft: string }
   | { type: 'ADD_PENDING_ATTACHMENT'; threadKey: ThreadKey; attachment: PendingAttachment }
   | {
@@ -97,6 +100,10 @@ export type AppAction =
       clinicalKind: ClinicalKind;
       occurredAt: string;
       confirmedBy?: string;
+      confirmedAt?: string;
+      verifiedSummary?: string;
+      correctsCommit?: string | null;
+      sessionRef?: string;
       mergeCommitOid: string;
       mergedBranchOid?: string;
       previousMainOid?: string;
@@ -143,18 +150,15 @@ function updateThread(
   };
 }
 
-function extractWritePath(args: unknown): string | null {
-  if (typeof args === 'object' && args !== null && !Array.isArray(args)) {
-    const candidate = (args as Record<string, unknown>).path;
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate;
-    }
+function tryParseObject(input: unknown): Record<string, unknown> | null {
+  if (typeof input === 'object' && input !== null && !Array.isArray(input)) {
+    return input as Record<string, unknown>;
   }
-  if (typeof args === 'string') {
+  if (typeof input === 'string') {
     try {
-      const parsed = JSON.parse(args) as Record<string, unknown>;
-      if (typeof parsed.path === 'string' && parsed.path.trim().length > 0) {
-        return parsed.path;
+      const parsed = JSON.parse(input) as unknown;
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
       }
     } catch {
       return null;
@@ -163,19 +167,181 @@ function extractWritePath(args: unknown): string | null {
   return null;
 }
 
+function pushUnique(target: string[], candidate: unknown): void {
+  if (typeof candidate !== 'string') return;
+  const trimmed = candidate.trim();
+  if (trimmed.length > 0 && !target.includes(trimmed)) {
+    target.push(trimmed);
+  }
+}
+
+/**
+ * Extracts all file paths referenced by `case_write` (top-level `path` or `ops[].path`)
+ * or `case_edit` (`path`). Returns `[]` for pure `proposal` updates with no file ops.
+ */
+function extractWritePathsFromArgs(args: unknown): string[] {
+  const obj = tryParseObject(args);
+  if (!obj) return [];
+
+  const paths: string[] = [];
+  if (Array.isArray(obj.ops)) {
+    for (const op of obj.ops) {
+      if (typeof op === 'object' && op !== null && !Array.isArray(op)) {
+        pushUnique(paths, (op as Record<string, unknown>).path);
+      }
+    }
+  }
+  pushUnique(paths, obj.path);
+  return paths;
+}
+
+/**
+ * Extracts actual changed file paths from `case_write` (`files_written`) or
+ * `case_edit` (`path`) JSON tool outputs.
+ */
+function extractWritePathsFromResult(result: unknown): string[] {
+  const obj = tryParseObject(result);
+  if (!obj) return [];
+
+  const paths: string[] = [];
+  if (Array.isArray(obj.files_written)) {
+    for (const item of obj.files_written) {
+      if (typeof item === 'string') {
+        pushUnique(paths, item);
+      } else if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
+        pushUnique(paths, (item as Record<string, unknown>).path);
+      }
+    }
+  }
+  pushUnique(paths, obj.path);
+  return paths;
+}
+
+function mergeUniquePaths(existing: string[], additions: string[]): string[] {
+  if (additions.length === 0) return existing;
+  let next = existing;
+  for (const p of additions) {
+    if (!next.includes(p)) {
+      if (next === existing) next = existing.slice();
+      next.push(p);
+    }
+  }
+  return next;
+}
+
 function asNullableNumber(val: unknown): number | null {
   return typeof val === 'number' && Number.isFinite(val) ? val : null;
 }
 
 function extractUsageSnapshot(event: Extract<StreamEvent, { type: 'usage' }>): UsageSnapshot {
-  const cached =
-    asNullableNumber(event.cached_tokens) ?? asNullableNumber(event.cache_read_input_tokens);
+  const nested =
+    typeof event.usage === 'object' && event.usage !== null ? event.usage : undefined;
+
+  const inputTokens =
+    asNullableNumber(nested?.input_tokens) ?? asNullableNumber(event.input_tokens);
+  const outputTokens =
+    asNullableNumber(nested?.output_tokens) ?? asNullableNumber(event.output_tokens);
+  const cacheReadTokens =
+    asNullableNumber(nested?.cache_read_tokens) ??
+    asNullableNumber(event.cache_read_tokens) ??
+    asNullableNumber(event.cache_read_input_tokens) ??
+    asNullableNumber(event.cached_tokens);
+  const cacheWriteTokens =
+    asNullableNumber(nested?.cache_write_tokens) ??
+    asNullableNumber(event.cache_write_tokens) ??
+    asNullableNumber(event.cache_creation_input_tokens);
+
+  const explicitTotal = asNullableNumber(event.total_tokens);
+  const totalTokens =
+    explicitTotal ??
+    (inputTokens !== null || outputTokens !== null
+      ? (inputTokens ?? 0) + (outputTokens ?? 0)
+      : null);
+
   return {
-    inputTokens: asNullableNumber(event.input_tokens),
-    outputTokens: asNullableNumber(event.output_tokens),
-    totalTokens: asNullableNumber(event.total_tokens),
-    cachedTokens: cached,
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    cachedTokens: cacheReadTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
   };
+}
+
+interface NormalizedToolCall {
+  id: string;
+  name: string;
+  args?: unknown;
+}
+
+function normalizeToolCall(raw: unknown): NormalizedToolCall | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const fn =
+    typeof obj.function === 'object' && obj.function !== null && !Array.isArray(obj.function)
+      ? (obj.function as Record<string, unknown>)
+      : undefined;
+
+  const nameRaw = typeof fn?.name === 'string' ? fn.name : obj.name;
+  if (typeof nameRaw !== 'string' || nameRaw.trim().length === 0) {
+    return null;
+  }
+
+  const idRaw = typeof obj.id === 'string' ? obj.id : typeof obj.call_id === 'string' ? obj.call_id : '';
+  const args =
+    fn && fn.arguments !== undefined
+      ? fn.arguments
+      : obj.arguments !== undefined
+        ? obj.arguments
+        : obj.input;
+
+  return {
+    id: idRaw.trim(),
+    name: nameRaw.trim(),
+    args,
+  };
+}
+
+function upsertToolStep(
+  steps: ToolStep[],
+  turnId: string,
+  call: { id?: string; name: string; args?: unknown },
+): ToolStep[] {
+  const stepId =
+    call.id && call.id.trim().length > 0
+      ? call.id.trim()
+      : `${turnId}-step-${call.name}-${steps.length}`;
+  const existingIdx = call.id ? steps.findIndex((s) => s.id === call.id!.trim()) : -1;
+
+  if (existingIdx >= 0) {
+    const copy = steps.slice();
+    const prev = copy[existingIdx]!;
+    copy[existingIdx] = {
+      ...prev,
+      toolName: call.name,
+      args: call.args !== undefined ? call.args : prev.args,
+    };
+    return copy;
+  }
+
+  return [
+    ...steps,
+    {
+      id: stepId,
+      toolName: call.name,
+      args: call.args,
+      status: 'running',
+    },
+  ];
+}
+
+function normalizeClinicalKind(value: unknown): ClinicalKind {
+  if (value === 'estimate-change' || value === 'correction' || value === 'visit') {
+    return value;
+  }
+  return 'visit';
 }
 
 function updateAssistantMessage(
@@ -229,95 +395,129 @@ function applyStreamEvent(
       };
     }
 
-    case 'tool_call_started':
-    case 'tool_call_completed': {
-      const isWrite = WRITE_TOOL_NAMES.has(event.name);
+    case 'tool_call_started': {
+      const callId = event.call_id ?? event.id;
       const args = event.arguments ?? event.input;
-      const writePath = isWrite ? extractWritePath(args) : null;
-      const stepId = event.id ?? `${turnId}-step-${event.name}-${thread.messages.length}`;
+      if (typeof event.name !== 'string' || event.name.trim().length === 0) {
+        return thread;
+      }
+      return {
+        ...thread,
+        messages: updateAssistantMessage(thread.messages, turnId, (msg) => ({
+          ...msg,
+          steps: upsertToolStep(msg.steps, turnId, {
+            id: callId,
+            name: event.name.trim(),
+            args,
+          }),
+        })),
+      };
+    }
+
+    case 'tool_call_completed': {
+      const normalizedCalls: NormalizedToolCall[] = [];
+      if (Array.isArray(event.calls)) {
+        for (const item of event.calls) {
+          const normalized = normalizeToolCall(item as StreamToolCall);
+          if (normalized) {
+            normalizedCalls.push(normalized);
+          }
+        }
+      } else {
+        const single = normalizeToolCall(event);
+        if (single) {
+          normalizedCalls.push(single);
+        }
+      }
+
+      if (normalizedCalls.length === 0) {
+        return thread;
+      }
 
       return {
         ...thread,
-        ackBinding: isWrite ? null : thread.ackBinding,
         messages: updateAssistantMessage(thread.messages, turnId, (msg) => {
-          const existingIdx = event.id
-            ? msg.steps.findIndex((s) => s.id === event.id)
-            : -1;
           let nextSteps = msg.steps;
-          if (existingIdx >= 0) {
-            const copy = msg.steps.slice();
-            const prev = copy[existingIdx]!;
-            copy[existingIdx] = {
-              ...prev,
-              args: args !== undefined ? args : prev.args,
-            };
-            nextSteps = copy;
-          } else {
-            nextSteps = [
-              ...msg.steps,
-              {
-                id: stepId,
-                toolName: event.name,
-                args,
-                status: 'running',
-              },
-            ];
+          for (const call of normalizedCalls) {
+            nextSteps = upsertToolStep(nextSteps, turnId, call);
           }
-
-          const nextPaths =
-            writePath && !msg.editedPaths.includes(writePath)
-              ? [...msg.editedPaths, writePath]
-              : msg.editedPaths;
-
           return {
             ...msg,
             steps: nextSteps,
-            turnHasEdits: msg.turnHasEdits || isWrite,
-            editedPaths: nextPaths,
           };
         }),
       };
     }
 
     case 'tool_call_result': {
-      const resultPayload = event.result ?? event.output;
-      const nextStatus = event.is_error ? 'error' : 'completed';
-      return {
-        ...thread,
-        messages: updateAssistantMessage(thread.messages, turnId, (msg) => {
-          let targetIdx = event.id
-            ? msg.steps.findIndex((s) => s.id === event.id)
-            : -1;
-          if (targetIdx === -1) {
-            for (let i = msg.steps.length - 1; i >= 0; i--) {
-              if (msg.steps[i]!.toolName === event.name && msg.steps[i]!.status === 'running') {
-                targetIdx = i;
-                break;
-              }
+      const callId = (event.call_id ?? event.id)?.trim();
+      const resultPayload = event.output !== undefined ? event.output : event.result;
+      const isError = event.is_error === true;
+      const nextStatus = isError ? 'error' : 'completed';
+
+      let didConfirmFileEdit = false;
+
+      const nextMessages = updateAssistantMessage(thread.messages, turnId, (msg) => {
+        let targetIdx = callId ? msg.steps.findIndex((s) => s.id === callId) : -1;
+        if (targetIdx === -1) {
+          for (let i = msg.steps.length - 1; i >= 0; i--) {
+            if (msg.steps[i]!.toolName === event.name && msg.steps[i]!.status === 'running') {
+              targetIdx = i;
+              break;
             }
           }
-          if (targetIdx === -1) {
-            return {
-              ...msg,
-              steps: [
-                ...msg.steps,
-                {
-                  id: event.id ?? `${turnId}-result-${msg.steps.length}`,
-                  toolName: event.name,
-                  result: resultPayload,
-                  status: nextStatus,
-                },
-              ],
-            };
-          }
+        }
+
+        const matchedStep = targetIdx >= 0 ? msg.steps[targetIdx] : undefined;
+        let nextSteps: ToolStep[];
+        if (targetIdx === -1) {
+          nextSteps = [
+            ...msg.steps,
+            {
+              id: callId || `${turnId}-result-${msg.steps.length}`,
+              toolName: event.name,
+              result: resultPayload,
+              status: nextStatus,
+            },
+          ];
+        } else {
           const copy = msg.steps.slice();
           copy[targetIdx] = {
             ...copy[targetIdx]!,
             result: resultPayload,
             status: nextStatus,
           };
-          return { ...msg, steps: copy };
-        }),
+          nextSteps = copy;
+        }
+
+        const effectiveToolName = matchedStep?.toolName ?? event.name;
+        let nextTurnHasEdits = msg.turnHasEdits;
+        let nextEditedPaths = msg.editedPaths;
+
+        if (!isError && WRITE_TOOL_NAMES.has(effectiveToolName)) {
+          const candidatePaths = mergeUniquePaths(
+            extractWritePathsFromArgs(matchedStep?.args),
+            extractWritePathsFromResult(resultPayload),
+          );
+          if (candidatePaths.length > 0) {
+            didConfirmFileEdit = true;
+            nextTurnHasEdits = true;
+            nextEditedPaths = mergeUniquePaths(msg.editedPaths, candidatePaths);
+          }
+        }
+
+        return {
+          ...msg,
+          steps: nextSteps,
+          turnHasEdits: nextTurnHasEdits,
+          editedPaths: nextEditedPaths,
+        };
+      });
+
+      return {
+        ...thread,
+        ackBinding: didConfirmFileEdit ? null : thread.ackBinding,
+        messages: nextMessages,
       };
     }
 
@@ -353,6 +553,17 @@ function applyStreamEvent(
         keptMessages: typeof event.kept_messages === 'number' ? event.kept_messages : 0,
         summary: typeof event.summary === 'string' ? event.summary : '',
       };
+      const streamingIdx = thread.messages.findIndex(
+        (m) => m.id === turnId && m.kind === 'assistant',
+      );
+      if (streamingIdx >= 0) {
+        const nextMessages = thread.messages.slice();
+        nextMessages.splice(streamingIdx, 0, divider);
+        return {
+          ...thread,
+          messages: nextMessages,
+        };
+      }
       return {
         ...thread,
         messages: [...thread.messages, divider],
@@ -420,6 +631,70 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...thread,
         sessionId: action.sessionId,
       }));
+    }
+
+    case 'MIGRATE_THREAD_SESSION': {
+      if (action.fromThreadKey === action.toThreadKey) {
+        return updateThread(state, action.toThreadKey, (thread) => ({
+          ...thread,
+          sessionId: action.sessionId,
+        }));
+      }
+
+      const sourceThread = state.threads[action.fromThreadKey];
+      const targetThread = state.threads[action.toThreadKey];
+      if (!sourceThread && !targetThread) {
+        return {
+          ...state,
+          activeThreadKey:
+            state.activeThreadKey === action.fromThreadKey
+              ? action.toThreadKey
+              : state.activeThreadKey,
+          threads: {
+            ...state.threads,
+            [action.toThreadKey]: createEmptyThreadState(action.toThreadKey, action.sessionId),
+          },
+        };
+      }
+
+      const base = sourceThread ?? createEmptyThreadState(action.toThreadKey, action.sessionId);
+      const merged: ThreadState = targetThread
+        ? {
+            ...targetThread,
+            ...base,
+            key: action.toThreadKey,
+            sessionId: action.sessionId,
+            messages: base.messages.length > 0 ? base.messages : targetThread.messages,
+            composerDraft:
+              base.composerDraft.length > 0 ? base.composerDraft : targetThread.composerDraft,
+            pendingAttachments:
+              base.pendingAttachments.length > 0
+                ? base.pendingAttachments
+                : targetThread.pendingAttachments,
+            activeStream: base.activeStream ?? targetThread.activeStream,
+            usage: base.usage ?? targetThread.usage,
+            branchHead: base.branchHead ?? targetThread.branchHead,
+            preview: base.preview ?? targetThread.preview,
+            ackBinding: base.ackBinding ?? targetThread.ackBinding,
+          }
+        : {
+            ...base,
+            key: action.toThreadKey,
+            sessionId: action.sessionId,
+          };
+
+      const nextThreads: Record<ThreadKey, ThreadState> = { ...state.threads };
+      delete nextThreads[action.fromThreadKey];
+      nextThreads[action.toThreadKey] = merged;
+
+      return {
+        ...state,
+        activeThreadKey:
+          state.activeThreadKey === action.fromThreadKey
+            ? action.toThreadKey
+            : state.activeThreadKey,
+        threads: nextThreads,
+      };
     }
 
     case 'SET_COMPOSER_DRAFT': {
@@ -521,9 +796,14 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case 'SET_THREAD_BRANCH_HEAD': {
       return updateThread(state, action.threadKey, (thread) => {
-        const ackStillValid =
-          thread.ackBinding !== null &&
+        const previewMatches =
+          thread.preview !== null &&
           action.branchHead !== null &&
+          thread.preview.preview.branch_head === action.branchHead;
+
+        const ackStillValid =
+          previewMatches &&
+          thread.ackBinding !== null &&
           thread.ackBinding.branchHead === action.branchHead;
 
         let nextMessages = thread.messages;
@@ -546,6 +826,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         return {
           ...thread,
           branchHead: action.branchHead,
+          preview: previewMatches ? thread.preview : null,
           ackBinding: ackStillValid ? thread.ackBinding : null,
           messages: nextMessages,
         };
@@ -597,11 +878,17 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
 
     case 'MARK_DRAFT_SAVED': {
-      return updateThread(state, action.threadKey, (thread) => ({
-        ...thread,
-        branchHead: action.newHeadOid,
-        ackBinding: null,
-      }));
+      return updateThread(state, action.threadKey, (thread) => {
+        const previewMatches =
+          thread.preview !== null &&
+          thread.preview.preview.branch_head === action.newHeadOid;
+        return {
+          ...thread,
+          branchHead: action.newHeadOid,
+          preview: previewMatches ? thread.preview : null,
+          ackBinding: null,
+        };
+      });
     }
 
     case 'RECORD_MERGE_SUCCESS': {
@@ -612,6 +899,10 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         clinicalKind: action.clinicalKind,
         occurredAt: action.occurredAt,
         confirmedBy: action.confirmedBy,
+        confirmedAt: action.confirmedAt,
+        verifiedSummary: action.verifiedSummary,
+        correctsCommit: action.correctsCommit,
+        sessionRef: action.sessionRef,
         mergeCommitOid: action.mergeCommitOid,
         mergedBranchOid: action.mergedBranchOid,
         previousMainOid: action.previousMainOid,
@@ -660,22 +951,53 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case 'HYDRATE_RESTORED_SESSION': {
       const hydratedMessages: ThreadMessage[] = [];
+      let lastAssistantIdx = -1;
+
       action.records.forEach((rec, idx) => {
         if (rec.type === 'user_msg' && typeof rec.content === 'string') {
+          const attachments: ChatAttachmentRef[] | undefined = Array.isArray(rec.attachments)
+            ? rec.attachments
+                .filter(
+                  (a): a is Record<string, unknown> =>
+                    typeof a === 'object' && a !== null && typeof (a as Record<string, unknown>).id === 'string',
+                )
+                .map((a) => ({
+                  id: a.id as string,
+                  filename: typeof a.filename === 'string' ? a.filename : undefined,
+                }))
+            : undefined;
+
           hydratedMessages.push({
             id: `restored-user-${idx}`,
             kind: 'user',
             content: rec.content,
+            attachments: attachments && attachments.length > 0 ? attachments : undefined,
             timestamp: typeof rec.timestamp === 'string' ? rec.timestamp : undefined,
           });
+          lastAssistantIdx = -1;
         } else if (rec.type === 'assistant_turn' && typeof rec.content === 'string') {
+          const initialSteps: ToolStep[] = [];
+          if (Array.isArray(rec.tool_calls)) {
+            rec.tool_calls.forEach((tc, tcIdx) => {
+              const normalized = normalizeToolCall(tc);
+              if (normalized) {
+                initialSteps.push({
+                  id: normalized.id || `restored-${idx}-step-${tcIdx}`,
+                  toolName: normalized.name,
+                  args: normalized.args,
+                  status: 'completed',
+                });
+              }
+            });
+          }
+
           hydratedMessages.push({
             id: `restored-assistant-${idx}`,
             kind: 'assistant',
             reasoning: typeof rec.reasoning === 'string' ? rec.reasoning : '',
             reasoningStartedAt: null,
             reasoningDurationMs: null,
-            steps: [],
+            steps: initialSteps,
             loopWarnings: [],
             content: rec.content,
             usage: null,
@@ -684,6 +1006,130 @@ export function appReducer(state: AppState, action: AppAction): AppState {
             status: 'done',
             timestamp: typeof rec.timestamp === 'string' ? rec.timestamp : undefined,
           });
+          lastAssistantIdx = hydratedMessages.length - 1;
+        } else if (rec.type === 'tool_result') {
+          if (lastAssistantIdx >= 0) {
+            const assistant = hydratedMessages[lastAssistantIdx] as AssistantThreadMessage;
+            const callId = typeof rec.call_id === 'string' ? rec.call_id.trim() : '';
+            const toolName =
+              typeof rec.tool_name === 'string' && rec.tool_name.trim().length > 0
+                ? rec.tool_name.trim()
+                : 'tool';
+            const isError = rec.is_error === true;
+            const resultContent = rec.content;
+
+            let stepIdx = callId ? assistant.steps.findIndex((s) => s.id === callId) : -1;
+            if (stepIdx === -1) {
+              for (let i = assistant.steps.length - 1; i >= 0; i--) {
+                if (
+                  assistant.steps[i]!.toolName === toolName &&
+                  assistant.steps[i]!.result === undefined
+                ) {
+                  stepIdx = i;
+                  break;
+                }
+              }
+            }
+
+            const matchedStep = stepIdx >= 0 ? assistant.steps[stepIdx] : undefined;
+            const nextSteps = assistant.steps.slice();
+            if (stepIdx >= 0) {
+              nextSteps[stepIdx] = {
+                ...nextSteps[stepIdx]!,
+                result: resultContent,
+                status: isError ? 'error' : 'completed',
+              };
+            } else {
+              nextSteps.push({
+                id: callId || `restored-result-${idx}`,
+                toolName,
+                result: resultContent,
+                status: isError ? 'error' : 'completed',
+              });
+            }
+
+            let nextTurnHasEdits = assistant.turnHasEdits;
+            let nextEditedPaths = assistant.editedPaths;
+            const effectiveToolName = matchedStep?.toolName ?? toolName;
+            if (!isError && WRITE_TOOL_NAMES.has(effectiveToolName)) {
+              const candidatePaths = mergeUniquePaths(
+                extractWritePathsFromArgs(matchedStep?.args),
+                extractWritePathsFromResult(resultContent),
+              );
+              if (candidatePaths.length > 0) {
+                nextTurnHasEdits = true;
+                nextEditedPaths = mergeUniquePaths(assistant.editedPaths, candidatePaths);
+              }
+            }
+
+            hydratedMessages[lastAssistantIdx] = {
+              ...assistant,
+              steps: nextSteps,
+              turnHasEdits: nextTurnHasEdits,
+              editedPaths: nextEditedPaths,
+            };
+          }
+        } else if (rec.type === 'compaction_event') {
+          hydratedMessages.push({
+            id: `restored-compact-${idx}`,
+            kind: 'compaction_divider',
+            epoch: typeof rec.epoch === 'number' ? rec.epoch : 0,
+            foldedMessages: typeof rec.folded_messages === 'number' ? rec.folded_messages : 0,
+            keptMessages: typeof rec.kept_messages === 'number' ? rec.kept_messages : 0,
+            summary: typeof rec.summary === 'string' ? rec.summary : '',
+          });
+          lastAssistantIdx = -1;
+        } else if (rec.type === 'merge_event') {
+          const outcome =
+            typeof rec.outcome === 'object' && rec.outcome !== null && !Array.isArray(rec.outcome)
+              ? (rec.outcome as Record<string, unknown>)
+              : undefined;
+          const report =
+            outcome && typeof outcome.report === 'object' && outcome.report !== null
+              ? (outcome.report as Record<string, unknown>)
+              : undefined;
+          const branchName = typeof rec.branch === 'string' ? rec.branch : '';
+          const mergeCommitOid =
+            typeof outcome?.merge_commit_oid === 'string' ? outcome.merge_commit_oid : '';
+          const mergedBranchOid =
+            typeof outcome?.merged_branch_oid === 'string' ? outcome.merged_branch_oid : undefined;
+          const previousMainOid =
+            typeof outcome?.previous_main_oid === 'string' ? outcome.previous_main_oid : undefined;
+          const reportSha256 =
+            typeof report?.report_sha256 === 'string' ? report.report_sha256 : '';
+          const timestamp = typeof rec.timestamp === 'string' ? rec.timestamp : '';
+
+          hydratedMessages.push({
+            id: `restored-merge-${idx}`,
+            kind: 'system_receipt',
+            subject:
+              typeof rec.subject === 'string' && rec.subject.trim().length > 0
+                ? rec.subject
+                : `已合入草稿 ${branchName}`.trim(),
+            clinicalKind: normalizeClinicalKind(rec.kind),
+            occurredAt:
+              typeof rec.occurred_at === 'string' && rec.occurred_at.trim().length > 0
+                ? rec.occurred_at
+                : timestamp,
+            confirmedBy: typeof rec.confirmed_by === 'string' ? rec.confirmed_by : undefined,
+            confirmedAt:
+              typeof rec.confirmed_at === 'string'
+                ? rec.confirmed_at
+                : timestamp || undefined,
+            verifiedSummary:
+              typeof rec.verified_summary === 'string' ? rec.verified_summary : undefined,
+            correctsCommit:
+              typeof rec.corrects_commit === 'string' || rec.corrects_commit === null
+                ? rec.corrects_commit
+                : undefined,
+            sessionRef: typeof rec.session_ref === 'string' ? rec.session_ref : undefined,
+            mergeCommitOid,
+            mergedBranchOid,
+            previousMainOid,
+            reportSha256,
+            branchName,
+          });
+          lastAssistantIdx = -1;
         }
       });
 

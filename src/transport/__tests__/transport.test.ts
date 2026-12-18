@@ -156,7 +156,7 @@ describe('SSE streamChat', () => {
     expect(onEvent).not.toHaveBeenCalled();
   });
 
-  it('deduplicates terminal done/error events', async () => {
+  it('deduplicates terminal done/interrupted/error events', async () => {
     const encoder = new TextEncoder();
     const payload =
       'data: {"type":"content_delta","text":"ok"}\n\n' +
@@ -175,6 +175,88 @@ describe('SSE streamChat', () => {
       { type: 'content_delta', text: 'ok' },
       { type: 'done', finish_reason: 'stop' },
     ]);
+
+    const interruptedPayload =
+      'data: {"type":"content_delta","text":"partial"}\n\n' +
+      'data: {"type":"interrupted","reason":"client disconnected"}\n\n' +
+      'data: {"type":"done","finish_reason":"stop"}\n\n' +
+      'data: {"type":"error","message":"late error"}\n\n';
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      makeStreamResponse([encoder.encode(interruptedPayload)]),
+    );
+
+    const interruptedEvents: StreamEvent[] = [];
+    await streamChat(
+      { message: 'hi' },
+      { onEvent: (e) => interruptedEvents.push(e) },
+      undefined,
+      BASE,
+    );
+
+    expect(interruptedEvents).toEqual([
+      { type: 'content_delta', text: 'partial' },
+      { type: 'interrupted', reason: 'client disconnected' },
+    ]);
+  });
+
+  it('parses exact backend Clinical-OS SSE fixtures verbatim', async () => {
+    const encoder = new TextEncoder();
+    const payload =
+      'data: {"type":"tool_call_completed","calls":[{"id":"call_1","type":"function","function":{"name":"case_write","arguments":"{\\"path\\":\\"note.md\\"}"}}]}\n\n' +
+      'data: {"type":"tool_call_started","call_id":"call_1","name":"case_write","arguments":"{\\"path\\":\\"note.md\\"}"}\n\n' +
+      'data: {"type":"tool_call_result","call_id":"call_1","name":"case_write","is_error":false,"output":"{\\"head_oid\\":\\"abc\\",\\"files_written\\":[\\"note.md\\"]}"}\n\n' +
+      'data: {"type":"loop_warning","tool_name":"case_read","repeat_count":3,"message":"检测到重复调用"}\n\n' +
+      'data: {"type":"usage","usage":{"input_tokens":1200,"output_tokens":340,"cache_read_tokens":800,"cache_write_tokens":100}}\n\n' +
+      'data: {"type":"done","finish_reason":"stop"}\n\n';
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      makeStreamResponse([encoder.encode(payload)]),
+    );
+
+    const events: StreamEvent[] = [];
+    await streamChat({ message: 'hi' }, { onEvent: (e) => events.push(e) }, undefined, BASE);
+
+    expect(events).toHaveLength(6);
+    expect(events[0]).toEqual({
+      type: 'tool_call_completed',
+      calls: [
+        {
+          id: 'call_1',
+          type: 'function',
+          function: { name: 'case_write', arguments: '{"path":"note.md"}' },
+        },
+      ],
+    });
+    expect(events[1]).toEqual({
+      type: 'tool_call_started',
+      call_id: 'call_1',
+      name: 'case_write',
+      arguments: '{"path":"note.md"}',
+    });
+    expect(events[2]).toEqual({
+      type: 'tool_call_result',
+      call_id: 'call_1',
+      name: 'case_write',
+      is_error: false,
+      output: '{"head_oid":"abc","files_written":["note.md"]}',
+    });
+    expect(events[3]).toEqual({
+      type: 'loop_warning',
+      tool_name: 'case_read',
+      repeat_count: 3,
+      message: '检测到重复调用',
+    });
+    expect(events[4]).toEqual({
+      type: 'usage',
+      usage: {
+        input_tokens: 1200,
+        output_tokens: 340,
+        cache_read_tokens: 800,
+        cache_write_tokens: 100,
+      },
+    });
+    expect(events[5]).toEqual({ type: 'done', finish_reason: 'stop' });
   });
 
   it('propagates AbortController cancellation cleanly and supports resetSession', async () => {

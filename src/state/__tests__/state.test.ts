@@ -8,6 +8,7 @@ import {
 import { deriveGateState, extractAckBinding, isAckValid } from '../gate';
 import { appReducer, createInitialAppState } from '../reducer';
 import { makeCaseThreadKey, makeUnassignedThreadKey, parseThreadKey } from '../types';
+import { computeCacheHitPercent, computeEffectiveContextTokens } from '../usage';
 
 function makeReport(overrides: Partial<VerifyReport> = {}): VerifyReport {
   return {
@@ -207,13 +208,14 @@ describe('yellow-light ack tuple binding & automatic invalidation', () => {
     });
     expect(state.threads[threadKey]?.ackBinding).toBeNull();
 
-    // Re-ack then save draft -> clears ackBinding
+    // Re-ack then save draft -> clears ackBinding AND stale preview
     state = appReducer(state, { type: 'SET_ACK_BINDING', threadKey, acknowledged: true });
     expect(state.threads[threadKey]?.ackBinding).not.toBeNull();
     state = appReducer(state, { type: 'MARK_DRAFT_SAVED', threadKey, newHeadOid: 'bh-2' });
     expect(state.threads[threadKey]?.ackBinding).toBeNull();
+    expect(state.threads[threadKey]?.preview).toBeNull();
 
-    // Re-ack after preview refresh on bh-2, then write tool in stream -> clears ackBinding
+    // Re-ack after preview refresh on bh-2; tool_call_started alone does NOT clear ackBinding
     state = appReducer(state, {
       type: 'SET_PREVIEW',
       threadKey,
@@ -232,11 +234,86 @@ describe('yellow-light ack tuple binding & automatic invalidation', () => {
       type: 'STREAM_EVENT',
       threadKey,
       turnId: 'turn-1',
-      event: { type: 'tool_call_started', id: 'tc-1', name: 'case_write', arguments: { path: 'note.md' } },
+      event: {
+        type: 'tool_call_started',
+        call_id: 'tc-1',
+        name: 'case_write',
+        arguments: JSON.stringify({ path: 'note.md', content: '# Note' }),
+      },
     });
+    expect(state.threads[threadKey]?.ackBinding).not.toBeNull();
+    const msgBeforeResult = state.threads[threadKey]?.messages[1];
+    expect(msgBeforeResult?.kind === 'assistant' && msgBeforeResult.turnHasEdits).toBe(false);
+
+    // Failed write tool result keeps ackBinding and turnHasEdits untouched
+    state = appReducer(state, {
+      type: 'STREAM_EVENT',
+      threadKey,
+      turnId: 'turn-1',
+      event: {
+        type: 'tool_call_result',
+        call_id: 'tc-1',
+        name: 'case_write',
+        is_error: true,
+        output: 'permission denied',
+      },
+    });
+    expect(state.threads[threadKey]?.ackBinding).not.toBeNull();
+    const msgAfterErr = state.threads[threadKey]?.messages[1];
+    expect(msgAfterErr?.kind === 'assistant' && msgAfterErr.turnHasEdits).toBe(false);
+    expect(msgAfterErr?.kind === 'assistant' && msgAfterErr.editedPaths).toEqual([]);
+
+    // Successful batch ops case_write clears ackBinding and records all paths
+    state = appReducer(state, {
+      type: 'STREAM_EVENT',
+      threadKey,
+      turnId: 'turn-1',
+      event: {
+        type: 'tool_call_started',
+        call_id: 'tc-2',
+        name: 'case_write',
+        arguments: JSON.stringify({
+          ops: [
+            { action: 'upsert', path: 'a.md', content: 'a' },
+            { action: 'upsert', path: 'b.md', content: 'b' },
+          ],
+        }),
+      },
+    });
+    state = appReducer(state, {
+      type: 'STREAM_EVENT',
+      threadKey,
+      turnId: 'turn-1',
+      event: {
+        type: 'tool_call_result',
+        call_id: 'tc-2',
+        name: 'case_write',
+        is_error: false,
+        output: JSON.stringify({ head_oid: 'bh-3', files_written: ['a.md', 'b.md'] }),
+      },
+    });
+    expect(state.threads[threadKey]?.ackBinding).toBeNull();
+    const msgAfterOk = state.threads[threadKey]?.messages[1];
+    expect(msgAfterOk?.kind === 'assistant' && msgAfterOk.turnHasEdits).toBe(true);
+    expect(msgAfterOk?.kind === 'assistant' && msgAfterOk.editedPaths).toEqual(['a.md', 'b.md']);
+
+    // SET_THREAD_BRANCH_HEAD with diverged OID invalidates stale preview and ackBinding
+    state = appReducer(state, {
+      type: 'SET_PREVIEW',
+      threadKey,
+      preview: makePreviewResponse({ branchHead: 'bh-3', mainHead: 'mh-1', reportSha256: 'rs-4' }),
+    });
+    state = appReducer(state, { type: 'SET_ACK_BINDING', threadKey, acknowledged: true });
+    state = appReducer(state, { type: 'SET_THREAD_BRANCH_HEAD', threadKey, branchHead: 'bh-4' });
+    expect(state.threads[threadKey]?.preview).toBeNull();
     expect(state.threads[threadKey]?.ackBinding).toBeNull();
 
     // Re-ack then merge success -> clears ackBinding + appends system_receipt
+    state = appReducer(state, {
+      type: 'SET_PREVIEW',
+      threadKey,
+      preview: makePreviewResponse({ branchHead: 'bh-4', mainHead: 'mh-1', reportSha256: 'rs-5' }),
+    });
     state = appReducer(state, { type: 'SET_ACK_BINDING', threadKey, acknowledged: true });
     state = appReducer(state, {
       type: 'RECORD_MERGE_SUCCESS',
@@ -246,7 +323,7 @@ describe('yellow-light ack tuple binding & automatic invalidation', () => {
       clinicalKind: 'visit',
       occurredAt: '2026-12-18T10:15:00Z',
       mergeCommitOid: 'merge-oid-1',
-      reportSha256: 'rs-3',
+      reportSha256: 'rs-5',
       branchName: 'work/draft-20261218-100000-abcd',
     });
     expect(state.threads[threadKey]?.ackBinding).toBeNull();
@@ -309,14 +386,29 @@ describe('thread isolation, concurrent streaming & abort', () => {
       type: 'STREAM_EVENT',
       threadKey: tB,
       turnId: 'turn-B',
-      event: { type: 'tool_call_completed', id: 'tool-1', name: 'case_write', arguments: { path: 'visit.md' } },
+      event: {
+        type: 'tool_call_completed',
+        calls: [
+          {
+            id: 'tool-1',
+            type: 'function',
+            function: { name: 'case_write', arguments: JSON.stringify({ path: 'visit.md' }) },
+          },
+        ],
+      },
       nowMs: 2600,
     });
     state = appReducer(state, {
       type: 'STREAM_EVENT',
       threadKey: tB,
       turnId: 'turn-B',
-      event: { type: 'tool_call_result', id: 'tool-1', name: 'case_write', result: { ok: true } },
+      event: {
+        type: 'tool_call_result',
+        call_id: 'tool-1',
+        name: 'case_write',
+        is_error: false,
+        output: JSON.stringify({ head_oid: 'bh-b-1', files_written: ['visit.md'] }),
+      },
       nowMs: 2700,
     });
     state = appReducer(state, {
@@ -391,6 +483,290 @@ describe('branching helpers', () => {
     expect(pickDefaultWorkBranch(multiWork)).toEqual({
       branch: multiWork[2],
       hasMultipleWorkBranches: true,
+    });
+  });
+});
+
+describe('protocol alignment: usage, compaction, migration, pure proposal & transcript hydration', () => {
+  it('extracts nested SSE usage and computes effective context & cache hit percent matching backend', () => {
+    const threadKey = makeUnassignedThreadKey(null);
+    let state = createInitialAppState(threadKey);
+    state = appReducer(state, {
+      type: 'START_TURN',
+      threadKey,
+      turnId: 't-usage',
+      userMessageId: 'u-usage',
+      content: 'hi',
+      baselineBranchHead: null,
+    });
+    state = appReducer(state, {
+      type: 'STREAM_EVENT',
+      threadKey,
+      turnId: 't-usage',
+      event: {
+        type: 'usage',
+        usage: {
+          input_tokens: 100,
+          output_tokens: 50,
+          cache_read_tokens: 400,
+          cache_write_tokens: 200,
+        },
+      },
+    });
+    const usage = state.threads[threadKey]?.usage;
+    expect(usage).toEqual({
+      inputTokens: 100,
+      outputTokens: 50,
+      totalTokens: 150,
+      cachedTokens: 400,
+      cacheReadTokens: 400,
+      cacheWriteTokens: 200,
+    });
+    // cache_write present -> Anthropic additive: 100 + 400 + 200 = 700
+    expect(computeEffectiveContextTokens(usage)).toBe(700);
+    expect(computeCacheHitPercent(usage)).toBe(Math.floor((400 * 100) / 700));
+
+    // OpenAI style (cached included in input_tokens)
+    const openAiUsage = {
+      inputTokens: 1000,
+      outputTokens: 80,
+      totalTokens: 1080,
+      cachedTokens: 750,
+      cacheReadTokens: 750,
+      cacheWriteTokens: null,
+    };
+    expect(computeEffectiveContextTokens(openAiUsage)).toBe(1000);
+    expect(computeCacheHitPercent(openAiUsage)).toBe(75);
+
+    // Heuristic: cache_read > input -> additive
+    const heuristicUsage = {
+      inputTokens: 200,
+      outputTokens: 50,
+      totalTokens: 250,
+      cachedTokens: 600,
+      cacheReadTokens: 600,
+      cacheWriteTokens: null,
+    };
+    expect(computeEffectiveContextTokens(heuristicUsage)).toBe(800);
+    expect(computeCacheHitPercent(heuristicUsage)).toBe(75);
+
+    expect(computeEffectiveContextTokens(null)).toBeNull();
+    expect(computeCacheHitPercent(null)).toBeNull();
+  });
+
+  it('ignores pure proposal case_write and prevents ghost toolName:undefined steps', () => {
+    const threadKey = makeCaseThreadKey('c-1', 'work/b1', 's-1');
+    let state = createInitialAppState(threadKey);
+    state = appReducer(state, {
+      type: 'START_TURN',
+      threadKey,
+      turnId: 't-prop',
+      userMessageId: 'u-prop',
+      content: 'draft proposal',
+      baselineBranchHead: 'bh-0',
+    });
+    state = appReducer(state, {
+      type: 'STREAM_EVENT',
+      threadKey,
+      turnId: 't-prop',
+      event: {
+        type: 'tool_call_completed',
+        calls: [
+          {
+            id: 'p-1',
+            name: 'case_write',
+            arguments: JSON.stringify({
+              proposal: { kind: 'visit', occurred_at: '2026-12-18T10:00:00Z', summary: 'pure' },
+            }),
+          },
+          { id: 'bad-1', name: '', arguments: '{}' },
+        ],
+      },
+    });
+    state = appReducer(state, {
+      type: 'STREAM_EVENT',
+      threadKey,
+      turnId: 't-prop',
+      event: {
+        type: 'tool_call_result',
+        call_id: 'p-1',
+        name: 'case_write',
+        is_error: false,
+        output: JSON.stringify({ head_oid: 'bh-0', files_written: [], proposal: { kind: 'visit' } }),
+      },
+    });
+    const assistant = state.threads[threadKey]?.messages[1];
+    expect(assistant?.kind).toBe('assistant');
+    if (assistant?.kind === 'assistant') {
+      expect(assistant.steps).toHaveLength(1);
+      expect(assistant.steps[0]?.toolName).toBe('case_write');
+      expect(assistant.steps[0]?.status).toBe('completed');
+      expect(assistant.turnHasEdits).toBe(false);
+      expect(assistant.editedPaths).toEqual([]);
+    }
+  });
+
+  it('inserts SSE compacted divider BEFORE the streaming assistant message', () => {
+    const threadKey = makeUnassignedThreadKey('s-compact');
+    let state = createInitialAppState(threadKey);
+    state = appReducer(state, {
+      type: 'START_TURN',
+      threadKey,
+      turnId: 't-comp',
+      userMessageId: 'u-comp',
+      content: 'long turn',
+      baselineBranchHead: null,
+    });
+    state = appReducer(state, {
+      type: 'STREAM_EVENT',
+      threadKey,
+      turnId: 't-comp',
+      event: {
+        type: 'compacted',
+        epoch: 2,
+        folded_messages: 8,
+        kept_messages: 2,
+        auto: true,
+        summary: 'folded summary',
+      },
+    });
+    const kinds = state.threads[threadKey]?.messages.map((m) => m.kind);
+    expect(kinds).toEqual(['user', 'compaction_divider', 'assistant']);
+  });
+
+  it('migrates thread key from :new to :<sid> cleanly without losing state', () => {
+    const fromKey = makeCaseThreadKey('case-1', 'work/b1', null);
+    const toKey = makeCaseThreadKey('case-1', 'work/b1', 'sess-99');
+    let state = createInitialAppState(fromKey);
+    state = appReducer(state, { type: 'SET_COMPOSER_DRAFT', threadKey: fromKey, draft: 'hello' });
+    state = appReducer(state, {
+      type: 'START_TURN',
+      threadKey: fromKey,
+      turnId: 't-mig',
+      userMessageId: 'u-mig',
+      content: 'first message',
+      baselineBranchHead: 'bh-0',
+    });
+
+    state = appReducer(state, {
+      type: 'MIGRATE_THREAD_SESSION',
+      fromThreadKey: fromKey,
+      toThreadKey: toKey,
+      sessionId: 'sess-99',
+    });
+
+    expect(state.activeThreadKey).toBe(toKey);
+    expect(state.threads[fromKey]).toBeUndefined();
+    expect(state.threads[toKey]?.sessionId).toBe('sess-99');
+    expect(state.threads[toKey]?.composerDraft).toBe('hello');
+    expect(state.threads[toKey]?.messages).toHaveLength(2);
+    expect(state.threads[toKey]?.activeStream?.turnId).toBe('t-mig');
+  });
+
+  it('hydrates all 6 backend TranscriptRecord types accurately', () => {
+    const threadKey = makeCaseThreadKey('case-1', 'work/b1', 'sess-r1');
+    let state = createInitialAppState(threadKey);
+    state = appReducer(state, {
+      type: 'HYDRATE_RESTORED_SESSION',
+      threadKey,
+      sessionId: 'sess-r1',
+      records: [
+        {
+          type: 'session_meta',
+          session_id: 'sess-r1',
+          case_id: 'case-1',
+          created_at: '2026-12-18T09:00:00Z',
+          model: 'mock',
+        },
+        {
+          type: 'user_msg',
+          content: '看看这张化验单',
+          timestamp: '2026-12-18T09:01:00Z',
+          attachments: [
+            { id: 'att-1', filename: 'lab.png', mime_type: 'image/png', sha256: 'abc', bytes: 123, kind: 'image' },
+          ],
+        },
+        {
+          type: 'assistant_turn',
+          reasoning: '先读病例并写草稿',
+          content: '已起草随访记录',
+          tool_calls: [
+            {
+              id: 'tc-h1',
+              type: 'function',
+              function: { name: 'case_edit', arguments: JSON.stringify({ path: 'visit.md' }) },
+            },
+          ],
+          timestamp: '2026-12-18T09:01:10Z',
+        },
+        {
+          type: 'tool_result',
+          call_id: 'tc-h1',
+          tool_name: 'case_edit',
+          content: JSON.stringify({ commit_oid: 'c1', path: 'visit.md' }),
+          is_error: false,
+          timestamp: '2026-12-18T09:01:11Z',
+        },
+        {
+          type: 'compaction_event',
+          epoch: 1,
+          folded_messages: 5,
+          kept_messages: 2,
+          auto: true,
+          summary: '历史摘要',
+          timestamp: '2026-12-18T09:02:00Z',
+        },
+        {
+          type: 'merge_event',
+          branch: 'work/b1',
+          subject: '6月随访',
+          kind: 'visit',
+          occurred_at: '2026-12-18T09:00:00Z',
+          confirmed_by: 'dr.wang',
+          confirmed_at: '2026-12-18T09:05:00Z',
+          verified_summary: '1 PASS',
+          corrects_commit: null,
+          session_ref: 'sess-r1',
+          outcome: {
+            merge_commit_oid: 'mc-1',
+            previous_main_oid: 'm-0',
+            merged_branch_oid: 'b-1',
+            branch_deleted: true,
+            report: makeReport({ report_sha256: 'rep-h1' }),
+          },
+          timestamp: '2026-12-18T09:05:00Z',
+        },
+      ],
+    });
+
+    const msgs = state.threads[threadKey]!.messages;
+    expect(msgs.map((m) => m.kind)).toEqual([
+      'user',
+      'assistant',
+      'compaction_divider',
+      'system_receipt',
+    ]);
+    expect(msgs[0]?.kind === 'user' && msgs[0].attachments).toEqual([
+      { id: 'att-1', filename: 'lab.png' },
+    ]);
+    expect(msgs[1]?.kind === 'assistant' && msgs[1].reasoning).toBe('先读病例并写草稿');
+    expect(msgs[1]?.kind === 'assistant' && msgs[1].steps[0]).toMatchObject({
+      id: 'tc-h1',
+      toolName: 'case_edit',
+      status: 'completed',
+    });
+    expect(msgs[1]?.kind === 'assistant' && msgs[1].turnHasEdits).toBe(true);
+    expect(msgs[1]?.kind === 'assistant' && msgs[1].editedPaths).toEqual(['visit.md']);
+    expect(msgs[2]?.kind === 'compaction_divider' && msgs[2].epoch).toBe(1);
+    expect(msgs[3]?.kind === 'system_receipt' && msgs[3]).toMatchObject({
+      subject: '6月随访',
+      mergeCommitOid: 'mc-1',
+      reportSha256: 'rep-h1',
+      confirmedAt: '2026-12-18T09:05:00Z',
+      verifiedSummary: '1 PASS',
+      correctsCommit: null,
+      sessionRef: 'sess-r1',
+      branchName: 'work/b1',
     });
   });
 });

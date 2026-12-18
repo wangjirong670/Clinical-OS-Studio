@@ -7,7 +7,7 @@ export interface StreamChatHandlers {
   onParseError?: (rawData: string, error: unknown) => void;
 }
 
-const TERMINAL_EVENT_TYPES = new Set(['done', 'error']);
+const TERMINAL_EVENT_TYPES = new Set(['done', 'interrupted', 'error']);
 
 export async function streamChat(
   req: ChatRequest,

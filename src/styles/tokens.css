@@ -22,9 +22,9 @@
   --color-pass: #166534;
   --color-pass-bg: rgba(22, 101, 52, 0.08);
   --color-pass-border: rgba(22, 101, 52, 0.22);
-  --color-unverified: #9A5B00;
-  --color-unverified-bg: rgba(154, 91, 0, 0.09);
-  --color-unverified-border: rgba(154, 91, 0, 0.24);
+  --color-unverified: #8A4F00;
+  --color-unverified-bg: rgba(138, 79, 0, 0.09);
+  --color-unverified-border: rgba(138, 79, 0, 0.24);
   --color-fail: #B91C1C;
   --color-fail-bg: rgba(185, 28, 28, 0.08);
   --color-fail-border: rgba(185, 28, 28, 0.22);
@@ -57,12 +57,4 @@
   --radius-lg: 16px;
   --sidebar-width: 220px;
   --reader-max-width: 740px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --dur-fast: 0ms;
-    --dur-normal: 0ms;
-    --dur-slow: 0ms;
-  }
 }

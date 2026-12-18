@@ -62,6 +62,8 @@ export interface UsageSnapshot {
   outputTokens: number | null;
   totalTokens: number | null;
   cachedTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
 }
 
 export type TurnStatus = 'streaming' | 'done' | 'interrupted' | 'error';
@@ -98,6 +100,10 @@ export interface SystemReceiptMessage {
   clinicalKind: ClinicalKind;
   occurredAt: string;
   confirmedBy?: string;
+  confirmedAt?: string;
+  verifiedSummary?: string;
+  correctsCommit?: string | null;
+  sessionRef?: string;
   mergeCommitOid: string;
   mergedBranchOid?: string;
   previousMainOid?: string;

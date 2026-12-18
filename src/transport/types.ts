@@ -15,8 +15,11 @@ export interface HealthResponse {
 
 export interface PluginInfo {
   name: string;
+  version?: string;
   description?: string;
-  skills?: Array<{ name: string; description?: string }>;
+  skills?: Array<string | { name: string; description?: string }>;
+  has_sources?: boolean;
+  has_mcp?: boolean;
   [key: string]: unknown;
 }
 
@@ -66,18 +69,28 @@ export interface BranchInfo {
   name: string;
 }
 
-export interface MonotonicityInfo {
-  current_main: string;
-  last_known_main: string;
-  status: string;
+export interface StaleLockFile {
+  path: string;
+  age_secs: number | null;
+  guidance: string;
 }
+
+export type MonotonicityInfo =
+  | { status: 'unchecked' }
+  | { status: 'monotonic'; last_known_main: string; current_main: string }
+  | {
+      status: 'external_rewrite_detected';
+      last_known_main: string;
+      current_main: string;
+      warning?: string;
+    };
 
 export interface CaseSummary {
   case_id: string;
   name: string;
   main_head: string;
   branches: BranchInfo[];
-  stale_locks: unknown[];
+  stale_locks: StaleLockFile[];
   main_monotonicity: MonotonicityInfo;
 }
 
@@ -240,11 +253,31 @@ export interface ChatRequest {
   attachments?: ChatAttachmentRef[];
 }
 
+export interface TokenUsage {
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_read_tokens?: number | null;
+  cache_write_tokens?: number | null;
+}
+
+export interface StreamToolCall {
+  id: string;
+  type?: string;
+  function?: {
+    name: string;
+    arguments: string;
+  };
+  name?: string;
+  arguments?: unknown;
+  input?: unknown;
+}
+
 export type StreamEvent =
   | { type: 'reasoning_delta'; text: string }
   | { type: 'content_delta'; text: string }
   | {
       type: 'tool_call_started';
+      call_id?: string;
       id?: string;
       name: string;
       arguments?: unknown;
@@ -252,28 +285,41 @@ export type StreamEvent =
     }
   | {
       type: 'tool_call_completed';
+      calls?: StreamToolCall[];
       id?: string;
-      name: string;
+      call_id?: string;
+      name?: string;
       arguments?: unknown;
       input?: unknown;
     }
   | {
       type: 'tool_call_result';
+      call_id?: string;
       id?: string;
       name: string;
-      result?: unknown;
-      output?: unknown;
       is_error?: boolean;
+      output?: unknown;
+      result?: unknown;
     }
-  | { type: 'loop_warning'; message?: string; text?: string; [key: string]: unknown }
+  | {
+      type: 'loop_warning';
+      tool_name?: string;
+      repeat_count?: number;
+      message?: string;
+      text?: string;
+      [key: string]: unknown;
+    }
   | {
       type: 'usage';
-      input_tokens?: number;
-      output_tokens?: number;
-      total_tokens?: number;
-      cached_tokens?: number;
-      cache_read_input_tokens?: number;
-      cache_creation_input_tokens?: number;
+      usage?: TokenUsage;
+      input_tokens?: number | null;
+      output_tokens?: number | null;
+      total_tokens?: number | null;
+      cached_tokens?: number | null;
+      cache_read_tokens?: number | null;
+      cache_write_tokens?: number | null;
+      cache_read_input_tokens?: number | null;
+      cache_creation_input_tokens?: number | null;
       [key: string]: unknown;
     }
   | {
@@ -281,6 +327,7 @@ export type StreamEvent =
       epoch?: number;
       folded_messages?: number;
       kept_messages?: number;
+      auto?: boolean;
       summary?: string;
       [key: string]: unknown;
     }
@@ -298,23 +345,66 @@ export interface SessionsListResponse {
   sessions: string[];
 }
 
+export interface TranscriptAttachmentRef {
+  id: string;
+  filename: string;
+  mime_type?: string;
+  sha256?: string;
+  bytes?: number;
+  kind?: 'image' | 'file' | 'folder' | string;
+  file_count?: number | null;
+}
+
 export type SessionRecord =
   | {
       type: 'session_meta';
       session_id: string;
-      model: string;
+      case_id?: string | null;
       created_at: string;
-      case_id?: string;
+      model?: string | null;
     }
   | {
       type: 'user_msg';
       content: string;
       timestamp: string;
+      attachments?: TranscriptAttachmentRef[];
     }
   | {
       type: 'assistant_turn';
+      reasoning?: string | null;
       content: string;
-      reasoning?: string;
+      tool_calls?: StreamToolCall[];
+      timestamp: string;
+    }
+  | {
+      type: 'tool_result';
+      call_id: string;
+      tool_name: string;
+      content: string;
+      is_error: boolean;
+      timestamp: string;
+    }
+  | {
+      type: 'merge_event';
+      branch: string;
+      outcome: MergeOutcome;
+      timestamp: string;
+      subject?: string;
+      kind?: ClinicalKind | string;
+      occurred_at?: string;
+      confirmed_by?: string;
+      confirmed_at?: string;
+      verified_summary?: string;
+      corrects_commit?: string | null;
+      session_ref?: string;
+    }
+  | {
+      type: 'compaction_event';
+      epoch: number;
+      folded_messages: number;
+      kept_messages: number;
+      auto: boolean;
+      summary: string;
       timestamp: string;
     }
   | {
