@@ -299,6 +299,7 @@ export function useComposerController({
   return {
     draft: activeThread.composerDraft,
     usage: activeThread.usage,
+    branchHead: activeThread.branchHead,
     isStreaming,
     compacting,
     resetting,

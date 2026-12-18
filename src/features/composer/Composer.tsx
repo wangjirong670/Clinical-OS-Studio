@@ -1,7 +1,14 @@
 import { ArrowUp, RotateCcw, Square } from 'lucide-react';
-import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ContextRing } from '../../components/ContextRing';
 import type { BranchInfo } from '../../transport/types';
+import { CompletionPopover } from './CompletionPopover';
+import {
+  MAX_COMPLETION_ITEMS,
+  useCompletionCatalog,
+  type CompletionItem,
+  type CompletionKind,
+} from './useCompletionCatalog';
 import { useComposerController } from './useComposerController';
 
 export interface ComposerProps {
@@ -21,7 +28,43 @@ export interface ComposerProps {
   ) => void;
 }
 
+interface ActiveTrigger {
+  kind: CompletionKind;
+  query: string;
+  startIndex: number;
+  endIndex: number;
+}
+
 const MAX_TEXTAREA_HEIGHT_PX = 180;
+
+function detectCompletionTrigger(text: string, cursorPos: number): ActiveTrigger | null {
+  const safePos = Math.max(0, Math.min(cursorPos, text.length));
+  const before = text.slice(0, safePos);
+
+  const mentionMatch = /(?:^|\s)@([^\s]*)$/.exec(before);
+  if (mentionMatch) {
+    const query = mentionMatch[1] ?? '';
+    return {
+      kind: 'mention',
+      query,
+      startIndex: before.length - query.length - 1,
+      endIndex: safePos,
+    };
+  }
+
+  const slashMatch = /(?:^|\s)\/([^\s]*)$/.exec(before);
+  if (slashMatch) {
+    const query = slashMatch[1] ?? '';
+    return {
+      kind: 'command',
+      query,
+      startIndex: before.length - query.length - 1,
+      endIndex: safePos,
+    };
+  }
+
+  return null;
+}
 
 export function Composer({
   baseUrl,
@@ -42,8 +85,19 @@ export function Composer({
     onSessionRegistered,
   });
 
+  const catalog = useCompletionCatalog({
+    baseUrl,
+    activeCaseId,
+    activeBranch,
+    branchHead: composer.branchHead,
+  });
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isComposingRef = useRef(false);
+
+  const [cursorPos, setCursorPos] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -53,6 +107,108 @@ export function Composer({
     el.style.height = `${nextHeight}px`;
   }, [composer.draft]);
 
+  const effectiveCursor = Math.min(cursorPos, composer.draft.length);
+  const trigger = useMemo(
+    () => (disabledReadOnly ? null : detectCompletionTrigger(composer.draft, effectiveCursor)),
+    [composer.draft, disabledReadOnly, effectiveCursor],
+  );
+
+  const triggerKey = trigger ? `${trigger.kind}:${trigger.startIndex}` : null;
+  const popoverOpen = trigger !== null && triggerKey !== dismissedKey;
+
+  useEffect(() => {
+    if (!trigger) {
+      setDismissedKey(null);
+      return;
+    }
+    if (popoverOpen) {
+      void catalog.ensureLoaded(trigger.kind);
+    }
+  }, [catalog.ensureLoaded, popoverOpen, trigger]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [trigger?.kind, trigger?.query, trigger?.startIndex]);
+
+  const { visibleItems, totalMatches } = useMemo(() => {
+    if (!trigger) {
+      return { visibleItems: [] as CompletionItem[], totalMatches: 0 };
+    }
+    const needle = trigger.query.trim().toLowerCase();
+
+    if (trigger.kind === 'mention') {
+      const matched = needle
+        ? catalog.mentionItems.filter((item) => item.label.toLowerCase().includes(needle))
+        : catalog.mentionItems;
+      return {
+        visibleItems: matched.slice(0, MAX_COMPLETION_ITEMS),
+        totalMatches: matched.length,
+      };
+    }
+
+    const matched = needle
+      ? catalog.commandItems.filter(
+          (item) =>
+            item.name.toLowerCase().includes(needle) ||
+            item.description.toLowerCase().includes(needle),
+        )
+      : catalog.commandItems;
+    return {
+      visibleItems: matched.slice(0, MAX_COMPLETION_ITEMS),
+      totalMatches: matched.length,
+    };
+  }, [catalog.commandItems, catalog.mentionItems, trigger]);
+
+  const safeActiveIndex =
+    visibleItems.length > 0 ? Math.min(activeIndex, visibleItems.length - 1) : 0;
+
+  const selectCompletionItem = (item: CompletionItem) => {
+    if (!trigger) return;
+
+    if (item.kind === 'command' && item.source === 'builtin') {
+      const remaining = (
+        composer.draft.slice(0, trigger.startIndex) + composer.draft.slice(trigger.endIndex)
+      ).trim();
+      composer.setDraft(remaining);
+      setCursorPos(0);
+      setDismissedKey(null);
+      if (item.name === 'compact') {
+        void composer.handleCompact();
+      } else if (item.name === 'reset') {
+        void composer.handleReset();
+      }
+      return;
+    }
+
+    const inserted = `${item.insertText} `;
+    const nextDraft =
+      composer.draft.slice(0, trigger.startIndex) +
+      inserted +
+      composer.draft.slice(trigger.endIndex);
+    const nextCursor = trigger.startIndex + inserted.length;
+
+    composer.setDraft(nextDraft);
+    setCursorPos(nextCursor);
+    setDismissedKey(null);
+
+    queueMicrotask(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        if (typeof el.setSelectionRange === 'function') {
+          el.setSelectionRange(nextCursor, nextCursor);
+        }
+      }
+    });
+  };
+
+  const syncCursorFromInput = () => {
+    const el = textareaRef.current;
+    if (el && typeof el.selectionStart === 'number') {
+      setCursorPos(el.selectionStart);
+    }
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
       isComposingRef.current ||
@@ -60,6 +216,34 @@ export function Composer({
       e.keyCode === 229
     ) {
       return;
+    }
+
+    if (popoverOpen) {
+      if (e.key === 'ArrowDown' && visibleItems.length > 0) {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev + 1) % visibleItems.length);
+        return;
+      }
+      if (e.key === 'ArrowUp' && visibleItems.length > 0) {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev - 1 + visibleItems.length) % visibleItems.length);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setDismissedKey(triggerKey);
+        return;
+      }
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        if (visibleItems.length > 0) {
+          e.preventDefault();
+          const chosen = visibleItems[safeActiveIndex];
+          if (chosen) {
+            selectCompletionItem(chosen);
+          }
+          return;
+        }
+      }
     }
 
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -94,6 +278,18 @@ export function Composer({
         </div>
       )}
 
+      {popoverOpen && trigger && (
+        <CompletionPopover
+          kind={trigger.kind}
+          items={visibleItems}
+          totalMatches={totalMatches}
+          activeIndex={safeActiveIndex}
+          loading={catalog.loading}
+          onSelect={selectCompletionItem}
+          onHoverIndex={setActiveIndex}
+        />
+      )}
+
       <div
         className="px-3.5 pb-2.5 pt-3"
         style={{
@@ -108,7 +304,17 @@ export function Composer({
           rows={1}
           value={composer.draft}
           disabled={disabledReadOnly}
-          onChange={(e) => composer.setDraft(e.target.value)}
+          onChange={(e) => {
+            const nextVal = e.target.value;
+            const nextPos =
+              typeof e.target.selectionStart === 'number'
+                ? e.target.selectionStart
+                : nextVal.length;
+            setCursorPos(nextPos);
+            composer.setDraft(nextVal);
+          }}
+          onClick={syncCursorFromInput}
+          onKeyUp={syncCursorFromInput}
           onCompositionStart={() => {
             isComposingRef.current = true;
           }}
@@ -120,7 +326,7 @@ export function Composer({
           placeholder={
             disabledReadOnly
               ? '只读模式：配置 API Key 后可发送消息'
-              : '输入临床问题或诊疗记录…（Enter 发送，Shift+Enter 换行）'
+              : '输入临床问题或诊疗记录，@ 引用路径，/ 调用命令或技能'
           }
           className="w-full resize-none bg-transparent text-sm leading-relaxed outline-none disabled:cursor-not-allowed disabled:opacity-60"
           style={{
