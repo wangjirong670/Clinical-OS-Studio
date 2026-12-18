@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { formatBranchHumanLabel } from '../../state/branching';
 import type { ThreadMessage } from '../../state/types';
 import { AssistantMessage } from './AssistantMessage';
+import { SystemReceiptMessage } from './SystemReceiptMessage';
 
 export interface ChatStreamProps {
   threadKey: string;
@@ -171,21 +172,7 @@ export function ChatStream({
                   );
                 }
 
-                // Minimal fallback for system_receipt before S7 dedicated receipt card
-                return (
-                  <div
-                    key={msg.id}
-                    className="px-3 py-2 text-xs"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 'var(--radius-sm)',
-                      color: 'var(--ink-secondary)',
-                    }}
-                  >
-                    已确认·留痕：{msg.subject}
-                  </div>
-                );
+                return <SystemReceiptMessage key={msg.id} message={msg} />;
               })}
             </div>
           )}

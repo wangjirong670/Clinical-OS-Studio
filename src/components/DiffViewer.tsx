@@ -23,6 +23,9 @@ export interface DiffViewerProps {
   branchFiles: BranchFile[];
   viewMode: DiffViewMode;
   onViewModeChange: (mode: DiffViewMode) => void;
+  editingPath?: string | null;
+  renderFileActions?: (diff: PreviewDiffItem, currentContent: string) => ReactNode;
+  renderInlineEditor?: (diff: PreviewDiffItem, currentContent: string) => ReactNode;
 }
 
 const LARGE_FILE_CHAR_LIMIT = 200_000;
@@ -324,12 +327,18 @@ function SingleFileDiffCard({
   newContent,
   viewMode,
   usePierre,
+  isEditing,
+  fileActions,
+  inlineEditor,
 }: {
   diff: PreviewDiffItem;
   oldContent: string;
   newContent: string;
   viewMode: DiffViewMode;
   usePierre: boolean;
+  isEditing: boolean;
+  fileActions?: ReactNode;
+  inlineEditor?: ReactNode;
 }) {
   const [expandLarge, setExpandLarge] = useState(false);
 
@@ -408,15 +417,20 @@ function SingleFileDiffCard({
           </span>
         </div>
 
-        {!diff.is_binary && (
-          <div className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
-            <span style={{ color: 'var(--color-pass)' }}>+{counts.additions}</span>
-            <span style={{ color: 'var(--color-fail)' }}>-{counts.deletions}</span>
-          </div>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {!diff.is_binary && (
+            <div className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
+              <span style={{ color: 'var(--color-pass)' }}>+{counts.additions}</span>
+              <span style={{ color: 'var(--color-fail)' }}>-{counts.deletions}</span>
+            </div>
+          )}
+          {fileActions}
+        </div>
       </header>
 
-      {diff.is_binary ? (
+      {isEditing && inlineEditor ? (
+        inlineEditor
+      ) : diff.is_binary ? (
         <div className="px-3.5 py-3 text-xs" style={{ color: 'var(--ink-muted)' }}>
           二进制文件 · 不支持文本 Diff 预览
         </div>
@@ -485,6 +499,9 @@ export function DiffViewer({
   branchFiles,
   viewMode,
   onViewModeChange,
+  editingPath = null,
+  renderFileActions,
+  renderInlineEditor,
 }: DiffViewerProps) {
   const mainMap = useMemo(
     () => new Map(mainFiles.map((f) => [f.path, f.content])),
@@ -558,16 +575,24 @@ export function DiffViewer({
         </div>
       ) : (
         <div className="space-y-3">
-          {diffs.map((diff) => (
-            <SingleFileDiffCard
-              key={diff.path}
-              diff={diff}
-              oldContent={mainMap.get(diff.path) ?? ''}
-              newContent={branchMap.get(diff.path) ?? ''}
-              viewMode={viewMode}
-              usePierre={usePierre}
-            />
-          ))}
+          {diffs.map((diff) => {
+            const oldContent = mainMap.get(diff.path) ?? '';
+            const newContent = branchMap.get(diff.path) ?? '';
+            const isEditing = editingPath === diff.path;
+            return (
+              <SingleFileDiffCard
+                key={diff.path}
+                diff={diff}
+                oldContent={oldContent}
+                newContent={newContent}
+                viewMode={viewMode}
+                usePierre={usePierre}
+                isEditing={isEditing}
+                fileActions={renderFileActions?.(diff, newContent)}
+                inlineEditor={isEditing ? renderInlineEditor?.(diff, newContent) : undefined}
+              />
+            );
+          })}
         </div>
       )}
     </div>

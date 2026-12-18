@@ -1,11 +1,18 @@
-import { Lock, RefreshCw } from 'lucide-react';
+import { Lock, PencilLine, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '../../components/Badge';
 import { DiffViewer, countDiffLines, type DiffViewMode } from '../../components/DiffViewer';
-import { deriveGateState } from '../../state/gate';
+import { deriveGateState, extractAckBinding } from '../../state/gate';
 import { useActiveThread, useAppDispatch } from '../../state/store';
-import { getBranchFiles, previewBranch } from '../../transport/cases';
-import type { BranchFile } from '../../transport/types';
+import { getBranchFiles, previewBranch, writeBranchFile } from '../../transport/cases';
+import type {
+  BranchFile,
+  ClinicalKind,
+  MergeOutcome,
+  VerifyReport,
+} from '../../transport/types';
+import { ConfirmMergeModal } from './ConfirmMergeModal';
+import { DraftEditor } from './DraftEditor';
 import { VerifyReportPanel } from './VerifyReportPanel';
 
 export interface ReviewPanelProps {
@@ -14,6 +21,24 @@ export interface ReviewPanelProps {
   caseId: string | null;
   branchName: string | null;
   refreshNonce?: number;
+  onMergeSucceeded?: (params: {
+    caseId: string;
+    branchName: string;
+    threadKey: string;
+    receiptId: string;
+    subject: string;
+    clinicalKind: ClinicalKind;
+    occurredAt: string;
+    confirmedBy?: string;
+    outcome: MergeOutcome;
+  }) => Promise<void> | void;
+  onRequestClose?: () => void;
+}
+
+let receiptCounter = 0;
+function nextReceiptId(): string {
+  receiptCounter += 1;
+  return `receipt-${Date.now()}-${receiptCounter}`;
 }
 
 export function ReviewPanel({
@@ -22,6 +47,8 @@ export function ReviewPanel({
   caseId,
   branchName,
   refreshNonce = 0,
+  onMergeSucceeded,
+  onRequestClose,
 }: ReviewPanelProps) {
   const dispatch = useAppDispatch();
   const activeThread = useActiveThread();
@@ -34,9 +61,15 @@ export function ReviewPanel({
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<DiffViewMode>('unified');
 
+  const [editingPath, setEditingPath] = useState<string | null>(null);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [saveDraftError, setSaveDraftError] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
   const requestSeqRef = useRef(0);
 
   const isWorkingBranch = Boolean(caseId && branchName && branchName !== 'main');
+  const isStreamingOnBranch = activeThread.activeStream !== null;
 
   const loadPreview = useCallback(async () => {
     if (!caseId || !branchName || branchName === 'main') {
@@ -76,6 +109,8 @@ export function ReviewPanel({
 
   useEffect(() => {
     if (!open || !isWorkingBranch) {
+      setEditingPath(null);
+      setConfirmOpen(false);
       return;
     }
     void loadPreview();
@@ -84,6 +119,7 @@ export function ReviewPanel({
   const previewData = activeThread.preview;
   const report = previewData ? (previewData.report ?? previewData.preview.verify_report) : null;
   const gate = deriveGateState(report);
+  const ackTuple = extractAckBinding(previewData);
 
   const totals = useMemo(() => {
     if (!previewData) return { files: 0, additions: 0, deletions: 0 };
@@ -107,7 +143,7 @@ export function ReviewPanel({
     };
   }, [branchFiles, mainFiles, previewData]);
 
-  if (!isWorkingBranch) {
+  if (!isWorkingBranch || !caseId || !branchName) {
     return (
       <div
         className="space-y-2 p-4 text-xs leading-relaxed"
@@ -128,7 +164,39 @@ export function ReviewPanel({
     );
   }
 
-  const isPhysicallyLocked = gate.state === 'FAIL' || gate.state === 'LOCKED_UNKNOWN';
+  const isPhysicallyLocked =
+    gate.state === 'FAIL' ||
+    gate.state === 'LOCKED_UNKNOWN' ||
+    Boolean(previewData?.preview.has_conflicts) ||
+    ackTuple === null;
+
+  const openConfirmDisabled = loading || !previewData || isPhysicallyLocked;
+
+  const handleSaveDraft = async (filePath: string, content: string) => {
+    const targetThreadKey = threadKeyRef.current;
+    setSavingDraft(true);
+    setSaveDraftError(null);
+
+    try {
+      const saved = await writeBranchFile(
+        caseId,
+        branchName,
+        { path: filePath, content },
+        baseUrl,
+      );
+      dispatch({
+        type: 'MARK_DRAFT_SAVED',
+        threadKey: targetThreadKey,
+        newHeadOid: saved.new_head_oid,
+      });
+      setEditingPath(null);
+      await loadPreview();
+    } catch (err) {
+      setSaveDraftError(err instanceof Error ? err.message : '保存草稿失败');
+    } finally {
+      setSavingDraft(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -169,15 +237,20 @@ export function ReviewPanel({
 
           <button
             type="button"
-            disabled
-            aria-disabled="true"
+            disabled={openConfirmDisabled}
+            aria-disabled={openConfirmDisabled}
             data-locked={isPhysicallyLocked ? 'true' : 'false'}
+            onClick={() => {
+              if (!openConfirmDisabled) {
+                setConfirmOpen(true);
+              }
+            }}
             title={
               isPhysicallyLocked
-                ? '门禁未通过，已物理锁死合并'
-                : '当前为只读审阅视图（S7 将接通确认·留痕弹窗）'
+                ? '门禁未通过或存在冲突，已物理锁死合并'
+                : '核对并确认·留痕后合入正式病历'
             }
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             style={{
               backgroundColor: isPhysicallyLocked ? 'var(--bg-selection)' : 'var(--ink-primary)',
               color: isPhysicallyLocked ? 'var(--ink-muted)' : 'var(--bg-elevated)',
@@ -227,6 +300,103 @@ export function ReviewPanel({
             branchFiles={branchFiles}
             viewMode={viewMode}
             onViewModeChange={setViewMode}
+            editingPath={editingPath}
+            renderFileActions={(diff) =>
+              !diff.is_binary && editingPath !== diff.path ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaveDraftError(null);
+                    setEditingPath(diff.path);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 'var(--radius-sm)',
+                    color: 'var(--ink-secondary)',
+                  }}
+                >
+                  <PencilLine className="h-3 w-3" aria-hidden="true" />
+                  <span>编辑草稿</span>
+                </button>
+              ) : null
+            }
+            renderInlineEditor={(diff, currentContent) => (
+              <DraftEditor
+                filePath={diff.path}
+                initialContent={currentContent}
+                isStreamingOnBranch={isStreamingOnBranch}
+                saving={savingDraft}
+                error={saveDraftError}
+                onSave={(nextContent) => void handleSaveDraft(diff.path, nextContent)}
+                onCancel={() => {
+                  setSaveDraftError(null);
+                  setEditingPath(null);
+                }}
+              />
+            )}
+          />
+
+          <ConfirmMergeModal
+            open={confirmOpen}
+            baseUrl={baseUrl}
+            caseId={caseId}
+            branchName={branchName}
+            sessionId={activeThread.sessionId}
+            preview={previewData}
+            ackBinding={activeThread.ackBinding}
+            isStreamingOnBranch={isStreamingOnBranch}
+            onAckChange={(acknowledged) =>
+              dispatch({
+                type: 'SET_ACK_BINDING',
+                threadKey: activeThread.key,
+                acknowledged,
+              })
+            }
+            onPatchReport={(nextReport: VerifyReport) =>
+              dispatch({
+                type: 'PATCH_PREVIEW_REPORT',
+                threadKey: activeThread.key,
+                report: nextReport,
+              })
+            }
+            onRefreshPreview={() => {
+              void loadPreview();
+            }}
+            onMergeSucceeded={({ subject, clinicalKind, occurredAt, confirmedBy, outcome }) => {
+              setConfirmOpen(false);
+              const receiptId = nextReceiptId();
+              if (onMergeSucceeded) {
+                void onMergeSucceeded({
+                  caseId,
+                  branchName,
+                  threadKey: activeThread.key,
+                  receiptId,
+                  subject,
+                  clinicalKind,
+                  occurredAt,
+                  confirmedBy,
+                  outcome,
+                });
+              } else {
+                dispatch({
+                  type: 'RECORD_MERGE_SUCCESS',
+                  threadKey: activeThread.key,
+                  receiptId,
+                  subject,
+                  clinicalKind,
+                  occurredAt,
+                  confirmedBy,
+                  mergeCommitOid: outcome.merge_commit_oid,
+                  mergedBranchOid: outcome.merged_branch_oid,
+                  previousMainOid: outcome.previous_main_oid,
+                  reportSha256: outcome.report.report_sha256,
+                  branchName,
+                });
+                onRequestClose?.();
+              }
+            }}
+            onClose={() => setConfirmOpen(false)}
           />
         </>
       )}

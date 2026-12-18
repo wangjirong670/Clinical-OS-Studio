@@ -97,7 +97,10 @@ export interface SystemReceiptMessage {
   subject: string;
   clinicalKind: ClinicalKind;
   occurredAt: string;
+  confirmedBy?: string;
   mergeCommitOid: string;
+  mergedBranchOid?: string;
+  previousMainOid?: string;
   reportSha256: string;
   branchName: string;
 }

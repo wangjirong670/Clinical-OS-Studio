@@ -11,7 +11,9 @@ import type {
   BranchInfo,
   CaseDetail,
   CaseSummary,
+  ClinicalKind,
   HealthResponse,
+  MergeOutcome,
   ProviderConfig,
   SessionRecord,
   SessionScope,
@@ -413,6 +415,69 @@ export function useWorkspaceController() {
     [baseUrl, dispatch],
   );
 
+  const handleMergeSucceeded = useCallback(
+    async (params: {
+      caseId: string;
+      branchName: string;
+      threadKey: string;
+      receiptId: string;
+      subject: string;
+      clinicalKind: ClinicalKind;
+      occurredAt: string;
+      confirmedBy?: string;
+      outcome: MergeOutcome;
+    }) => {
+      const convergeThreadKey = params.outcome.branch_deleted
+        ? makeCaseThreadKey(params.caseId, 'main', null)
+        : undefined;
+
+      dispatch({
+        type: 'RECORD_MERGE_SUCCESS',
+        threadKey: params.threadKey,
+        receiptId: params.receiptId,
+        subject: params.subject,
+        clinicalKind: params.clinicalKind,
+        occurredAt: params.occurredAt,
+        confirmedBy: params.confirmedBy,
+        mergeCommitOid: params.outcome.merge_commit_oid,
+        mergedBranchOid: params.outcome.merged_branch_oid,
+        previousMainOid: params.outcome.previous_main_oid,
+        reportSha256: params.outcome.report.report_sha256,
+        branchName: params.branchName,
+        convergeThreadKey,
+      });
+
+      if (params.outcome.branch_deleted && activeCaseId === params.caseId) {
+        setActiveBranch('main');
+      }
+
+      try {
+        const [freshDetail, freshCases] = await Promise.all([
+          getCase(params.caseId, baseUrl),
+          listCases(baseUrl).catch(() => null),
+        ]);
+        if (freshCases) {
+          setCases(freshCases);
+        }
+        if (activeCaseId === params.caseId) {
+          setActiveCaseDetail(freshDetail);
+          const picked = pickDefaultWorkBranch(freshDetail.branches);
+          setHasMultipleWorkBranches(picked.hasMultipleWorkBranches);
+
+          if (params.outcome.branch_deleted) {
+            const mainSessions = await listSessions({ case_id: params.caseId }, baseUrl).catch(
+              () => [],
+            );
+            setBranchSessions(mainSessions);
+          }
+        }
+      } catch (err) {
+        setWorkspaceError(err instanceof Error ? err.message : '刷新病例状态失败');
+      }
+    },
+    [activeCaseId, baseUrl, dispatch],
+  );
+
   const isReadOnlyNoKey = Boolean(
     health &&
       providerConfig &&
@@ -446,6 +511,7 @@ export function useWorkspaceController() {
     registerSessionId,
     startNewUnassignedSession,
     selectSession,
+    handleMergeSucceeded,
     getSessionSummary: (sessionId: string, caseId?: string, branch?: string) =>
       sessionSummaries[getSessionCacheKey(sessionId, caseId, branch)] ?? null,
   };

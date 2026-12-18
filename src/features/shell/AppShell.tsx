@@ -228,6 +228,11 @@ export function AppShell() {
           caseId={ws.activeCaseId}
           branchName={ws.activeBranch}
           refreshNonce={reviewRefreshNonce}
+          onRequestClose={() => setDrawerOpen(false)}
+          onMergeSucceeded={async (params) => {
+            setDrawerOpen(false);
+            await ws.handleMergeSucceeded(params);
+          }}
         />
       </RightDrawer>
     </div>

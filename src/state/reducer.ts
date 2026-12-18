@@ -4,10 +4,12 @@ import type {
   PreviewResponse,
   SessionRecord,
   StreamEvent,
+  VerifyReport,
 } from '../transport/types';
 import { extractAckBinding, isAckValid } from './gate';
 import {
   makeUnassignedThreadKey,
+  parseThreadKey,
   type AppState,
   type AssistantThreadMessage,
   type PendingAttachment,
@@ -42,10 +44,11 @@ export function createEmptyThreadState(key: ThreadKey, sessionId: string | null 
 export function createInitialAppState(
   initialKey: ThreadKey = makeUnassignedThreadKey(null),
 ): AppState {
+  const parsed = parseThreadKey(initialKey);
   return {
     activeThreadKey: initialKey,
     threads: {
-      [initialKey]: createEmptyThreadState(initialKey, null),
+      [initialKey]: createEmptyThreadState(initialKey, parsed.sessionId),
     },
   };
 }
@@ -83,6 +86,7 @@ export type AppAction =
   | { type: 'ABORT_TURN'; threadKey: ThreadKey; turnId: string }
   | { type: 'SET_THREAD_BRANCH_HEAD'; threadKey: ThreadKey; branchHead: string | null }
   | { type: 'SET_PREVIEW'; threadKey: ThreadKey; preview: PreviewResponse | null }
+  | { type: 'PATCH_PREVIEW_REPORT'; threadKey: ThreadKey; report: VerifyReport }
   | { type: 'SET_ACK_BINDING'; threadKey: ThreadKey; acknowledged: boolean }
   | { type: 'MARK_DRAFT_SAVED'; threadKey: ThreadKey; newHeadOid: string }
   | {
@@ -92,9 +96,13 @@ export type AppAction =
       subject: string;
       clinicalKind: ClinicalKind;
       occurredAt: string;
+      confirmedBy?: string;
       mergeCommitOid: string;
+      mergedBranchOid?: string;
+      previousMainOid?: string;
       reportSha256: string;
       branchName: string;
+      convergeThreadKey?: ThreadKey;
     }
   | {
       type: 'HYDRATE_RESTORED_SESSION';
@@ -557,6 +565,27 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       });
     }
 
+    case 'PATCH_PREVIEW_REPORT': {
+      return updateThread(state, action.threadKey, (thread) => {
+        if (!thread.preview) return thread;
+        const nextPreview: PreviewResponse = {
+          ...thread.preview,
+          report: action.report,
+          preview: {
+            ...thread.preview.preview,
+            verify_report: action.report,
+          },
+        };
+        const currentTuple = extractAckBinding(nextPreview);
+        const ackValid = isAckValid(thread.ackBinding, currentTuple);
+        return {
+          ...thread,
+          preview: nextPreview,
+          ackBinding: ackValid ? thread.ackBinding : null,
+        };
+      });
+    }
+
     case 'SET_ACK_BINDING': {
       return updateThread(state, action.threadKey, (thread) => {
         if (!action.acknowledged) {
@@ -576,24 +605,57 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
 
     case 'RECORD_MERGE_SUCCESS': {
-      return updateThread(state, action.threadKey, (thread) => ({
-        ...thread,
+      const receipt: ThreadMessage = {
+        id: action.receiptId,
+        kind: 'system_receipt',
+        subject: action.subject,
+        clinicalKind: action.clinicalKind,
+        occurredAt: action.occurredAt,
+        confirmedBy: action.confirmedBy,
+        mergeCommitOid: action.mergeCommitOid,
+        mergedBranchOid: action.mergedBranchOid,
+        previousMainOid: action.previousMainOid,
+        reportSha256: action.reportSha256,
+        branchName: action.branchName,
+      };
+
+      const sourceThread = getOrCreateThread(state, action.threadKey);
+      const updatedSource: ThreadState = {
+        ...sourceThread,
         ackBinding: null,
         preview: null,
-        messages: [
-          ...thread.messages,
-          {
-            id: action.receiptId,
-            kind: 'system_receipt',
-            subject: action.subject,
-            clinicalKind: action.clinicalKind,
-            occurredAt: action.occurredAt,
-            mergeCommitOid: action.mergeCommitOid,
-            reportSha256: action.reportSha256,
-            branchName: action.branchName,
+        messages: [...sourceThread.messages, receipt],
+      };
+
+      if (action.convergeThreadKey && action.convergeThreadKey !== action.threadKey) {
+        const targetExisting = getOrCreateThread(state, action.convergeThreadKey);
+        const convergedTarget: ThreadState = {
+          ...targetExisting,
+          sessionId: null,
+          activeStream: null,
+          branchHead: action.mergeCommitOid,
+          preview: null,
+          ackBinding: null,
+          messages: updatedSource.messages,
+        };
+        return {
+          ...state,
+          activeThreadKey: action.convergeThreadKey,
+          threads: {
+            ...state.threads,
+            [action.threadKey]: updatedSource,
+            [action.convergeThreadKey]: convergedTarget,
           },
-        ],
-      }));
+        };
+      }
+
+      return {
+        ...state,
+        threads: {
+          ...state.threads,
+          [action.threadKey]: updatedSource,
+        },
+      };
     }
 
     case 'HYDRATE_RESTORED_SESSION': {
