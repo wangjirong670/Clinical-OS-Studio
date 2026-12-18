@@ -14,6 +14,7 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { getBrandingConfig } from '../../config/branding';
 import { DEFAULT_BASE_URL, isInsecureRemoteHttp } from '../../config/connection';
+import { isMacDesktop } from '../../desktop/bridge';
 import type { CaseSummary, HealthResponse } from '../../transport/types';
 import type { ConnectionStatus } from './useWorkspaceController';
 
@@ -67,6 +68,7 @@ export function LeftSidebar({
   onOpenSettings,
 }: LeftSidebarProps) {
   const branding = getBrandingConfig();
+  const macDesktop = isMacDesktop();
   const [creatingCase, setCreatingCase] = useState(false);
   const [newCaseName, setNewCaseName] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
@@ -142,10 +144,15 @@ export function LeftSidebar({
       {/* Top brand logo slot + collapse button */}
       <div
         className="flex shrink-0 items-center justify-between gap-2 px-3"
-        style={{ height: 'var(--topbar-height)' }}
+        style={{
+          height: 'var(--topbar-height)',
+          ...(macDesktop ? { paddingLeft: '76px', paddingTop: '4px' } : null),
+        }}
+        data-tauri-drag-region={macDesktop ? '' : undefined}
       >
         <div
           data-slot="sidebar-logo"
+          data-tauri-drag-region={macDesktop ? '' : undefined}
           aria-label={branding.appName}
           className="flex min-w-0 flex-1 items-center gap-2"
         >

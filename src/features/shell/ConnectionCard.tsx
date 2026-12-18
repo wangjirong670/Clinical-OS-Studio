@@ -2,6 +2,7 @@ import { AlertTriangle, RefreshCw, Terminal, WifiOff } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { getBrandingConfig } from '../../config/branding';
 import { DEFAULT_BASE_URL, isInsecureRemoteHttp } from '../../config/connection';
+import type { ManagedBackendStatus } from '../../desktop/bridge';
 import type { ProviderConfig } from '../../transport/types';
 import { ProviderSetupCard } from '../infra/ProviderSetupCard';
 import type { ConnectionErrorInfo } from './useWorkspaceController';
@@ -11,6 +12,10 @@ export interface ConnectionCardProps {
   errorInfo: ConnectionErrorInfo | null;
   connecting?: boolean;
   onReconnect: (nextUrl: string) => void;
+  isDesktop?: boolean;
+  managedBackend?: ManagedBackendStatus | null;
+  onRestartLocalBackend?: () => Promise<unknown> | void;
+  onUseManagedBackend?: () => Promise<unknown> | void;
   /** When backend is online but non-mock provider has no API key configured. */
   showProviderSetup?: boolean;
   providerConfig?: ProviderConfig | null;
@@ -24,6 +29,10 @@ export function ConnectionCard({
   errorInfo,
   connecting = false,
   onReconnect,
+  isDesktop = false,
+  managedBackend = null,
+  onRestartLocalBackend,
+  onUseManagedBackend,
   showProviderSetup = false,
   providerConfig = null,
   providerConfigLocked = false,
@@ -31,6 +40,7 @@ export function ConnectionCard({
   onOpenSourcesMounts,
 }: ConnectionCardProps) {
   const [draftUrl, setDraftUrl] = useState(baseUrl);
+  const [restartingLocal, setRestartingLocal] = useState(false);
   const branding = getBrandingConfig();
 
   useEffect(() => {
@@ -55,9 +65,22 @@ export function ConnectionCard({
   }
 
   const insecureHttp = isInsecureRemoteHttp(draftUrl);
+  const managedError = isDesktop && managedBackend?.error ? managedBackend.error : null;
   const title = errorInfo?.isIncompatible
     ? '后端接口版本不兼容'
-    : branding.connectionTitle;
+    : managedError
+      ? '本机托管服务启动失败'
+      : branding.connectionTitle;
+
+  const handleRestartLocal = async () => {
+    if (!onRestartLocalBackend || restartingLocal) return;
+    setRestartingLocal(true);
+    try {
+      await onRestartLocalBackend();
+    } finally {
+      setRestartingLocal(false);
+    }
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -99,10 +122,50 @@ export function ConnectionCard({
             </p>
             <h1 className="text-lg font-medium">{title}</h1>
             <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-              {errorInfo?.message ?? branding.connectionSubtitle}
+              {managedError
+                ? '可重试启动本机服务，或直接输入远程核心服务地址连接。'
+                : errorInfo?.message ?? branding.connectionSubtitle}
             </p>
           </div>
         </div>
+
+        {isDesktop && onRestartLocalBackend && (
+          <div
+            className="mb-4 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+            style={{
+              backgroundColor: managedError ? 'var(--color-fail-bg)' : 'var(--bg-surface)',
+              border: `1px solid ${managedError ? 'var(--color-fail-border)' : 'var(--border-subtle)'}`,
+              borderRadius: 'var(--radius-sm)',
+              color: managedError ? 'var(--color-fail)' : 'var(--ink-secondary)',
+            }}
+          >
+            <span className="min-w-0 flex-1 leading-relaxed">
+              {managedError
+                ? `原因：${managedError}`
+                : managedBackend?.url
+                  ? `本机托管服务已就绪（${managedBackend.url}）`
+                  : '桌面端默认自动托管本机服务，也可直接填写远程服务地址。'}
+            </span>
+            <button
+              type="button"
+              disabled={restartingLocal || connecting}
+              onClick={() => void handleRestartLocal()}
+              className="inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-opacity disabled:opacity-50"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-hairline)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--ink-primary)',
+              }}
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${restartingLocal ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {restartingLocal ? '正在启动…' : '重试启动本机服务'}
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
@@ -167,7 +230,22 @@ export function ConnectionCard({
               {connecting ? '正在连接…' : '重新连接'}
             </button>
 
-            {draftUrl.trim() !== DEFAULT_BASE_URL && (
+            {isDesktop && onUseManagedBackend && managedBackend?.url && draftUrl.trim() !== managedBackend.url ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftUrl(managedBackend.url ?? DEFAULT_BASE_URL);
+                  void onUseManagedBackend();
+                }}
+                className="px-3 py-2 text-xs transition-colors"
+                style={{
+                  color: 'var(--ink-secondary)',
+                  borderRadius: 'var(--radius-sm)',
+                }}
+              >
+                恢复本机托管服务
+              </button>
+            ) : !isDesktop && draftUrl.trim() !== DEFAULT_BASE_URL ? (
               <button
                 type="button"
                 onClick={() => {
@@ -182,7 +260,7 @@ export function ConnectionCard({
               >
                 恢复本机默认
               </button>
-            )}
+            ) : null}
           </div>
         </form>
 

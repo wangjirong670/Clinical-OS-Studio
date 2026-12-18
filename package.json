@@ -12,10 +12,15 @@
     "test:watch": "vitest",
     "test:e2e:live": "node scripts/verify-m1-live.mjs",
     "test:e2e:m2": "node scripts/verify-m2-live.mjs",
-    "check:redlines": "node scripts/check-redlines.mjs"
+    "check:redlines": "node scripts/check-redlines.mjs",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
   },
   "dependencies": {
     "@pierre/diffs": "^1.7.3",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -24,6 +29,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.0",
     "@types/react": "^19.1.0",

@@ -22,6 +22,8 @@ export interface ReviewPanelProps {
   caseId: string | null;
   branchName: string | null;
   refreshNonce?: number;
+  pendingCorrectionOid?: string | null;
+  onClearPendingCorrection?: () => void;
   onMergeSucceeded?: (params: {
     caseId: string;
     branchName: string;
@@ -53,6 +55,8 @@ export function ReviewPanel({
   caseId,
   branchName,
   refreshNonce = 0,
+  pendingCorrectionOid = null,
+  onClearPendingCorrection,
   onMergeSucceeded,
   onRequestClose,
   onInspectSource,
@@ -187,23 +191,60 @@ export function ReviewPanel({
     };
   }, [branchFiles, mainFiles, previewData]);
 
+  const trimmedCorrectionOid = pendingCorrectionOid?.trim() || '';
+  const pendingCorrectionBanner = trimmedCorrectionOid ? (
+    <div
+      role="status"
+      data-testid="pending-correction-banner"
+      className="flex items-center justify-between gap-2 px-3 py-2 text-xs leading-relaxed"
+      style={{
+        backgroundColor: 'var(--bg-surface)',
+        border: '1px solid var(--border-hairline)',
+        borderRadius: 'var(--radius-md)',
+        color: 'var(--ink-secondary)',
+      }}
+    >
+      <span className="min-w-0 truncate">
+        已选定
+        <span style={{ color: 'var(--color-correction)', fontWeight: 500 }}>红字冲正</span>
+        目标{' '}
+        <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink-primary)' }}>
+          {trimmedCorrectionOid.slice(0, 8)}
+        </span>
+        {!isWorkingBranch ? '（请先切换或新建草稿分支后合并）' : '（打开确认弹窗将自动预填）'}
+      </span>
+      {onClearPendingCorrection && (
+        <button
+          type="button"
+          onClick={onClearPendingCorrection}
+          className="shrink-0 underline underline-offset-2 hover:text-[var(--ink-primary)]"
+        >
+          取消
+        </button>
+      )}
+    </div>
+  ) : null;
+
   if (!isWorkingBranch || !caseId || !branchName) {
     return (
-      <div
-        className="space-y-2 p-4 text-xs leading-relaxed"
-        style={{
-          backgroundColor: 'var(--bg-elevated)',
-          border: '1px solid var(--border-subtle)',
-          borderRadius: 'var(--radius-md)',
-          color: 'var(--ink-secondary)',
-        }}
-      >
-        <p className="font-medium" style={{ color: 'var(--ink-primary)' }}>
-          当前处于正式病历（只读）
-        </p>
-        <p style={{ color: 'var(--ink-muted)' }}>
-          切换到草稿分支并产生修改后，可在此查看确定性三灯核验、逐文件差异并执行「确认·留痕并合入」。
-        </p>
+      <div className="space-y-3">
+        {pendingCorrectionBanner}
+        <div
+          className="space-y-2 p-4 text-xs leading-relaxed"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          <p className="font-medium" style={{ color: 'var(--ink-primary)' }}>
+            当前处于正式病历（只读）
+          </p>
+          <p style={{ color: 'var(--ink-muted)' }}>
+            切换到草稿分支并产生修改后，可在此查看确定性三灯核验、逐文件差异并执行「确认·留痕并合入」。
+          </p>
+        </div>
       </div>
     );
   }
@@ -247,6 +288,7 @@ export function ReviewPanel({
 
   return (
     <div className="space-y-4">
+      {pendingCorrectionBanner}
       {/* Top single-line action bar */}
       <div
         className="flex flex-wrap items-center justify-between gap-2 p-2.5"
@@ -448,6 +490,7 @@ export function ReviewPanel({
             ackBinding={activeThread.ackBinding}
             isStreamingOnBranch={isStreamingOnBranch}
             isPreviewStale={isPreviewStale}
+            initialCorrectionOid={trimmedCorrectionOid || null}
             onAckChange={(acknowledged) =>
               dispatch({
                 type: 'SET_ACK_BINDING',
@@ -477,6 +520,7 @@ export function ReviewPanel({
               outcome,
             }) => {
               setConfirmOpen(false);
+              onClearPendingCorrection?.();
               const receiptId = nextReceiptId();
               if (onMergeSucceeded) {
                 void onMergeSucceeded({
@@ -516,7 +560,12 @@ export function ReviewPanel({
                 onRequestClose?.();
               }
             }}
-            onClose={() => setConfirmOpen(false)}
+            onClose={() => {
+              setConfirmOpen(false);
+              if (trimmedCorrectionOid) {
+                onClearPendingCorrection?.();
+              }
+            }}
           />
         </>
       )}

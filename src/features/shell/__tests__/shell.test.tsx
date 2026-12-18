@@ -2,7 +2,22 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../../App';
-import { BASE_URL_STORAGE_KEY, DRAWER_WIDTH_STORAGE_KEY } from '../../../config/connection';
+import {
+  BASE_URL_STORAGE_KEY,
+  DRAWER_WIDTH_STORAGE_KEY,
+  getStoredBaseUrlOverride,
+} from '../../../config/connection';
+
+const mockInvoke = vi.fn();
+const mockDialogOpen = vi.fn();
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (...args: unknown[]) => mockInvoke(...args),
+}));
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  open: (...args: unknown[]) => mockDialogOpen(...args),
+}));
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -92,11 +107,15 @@ const SAMPLE_CASES = [
 describe('S3 AppShell & ConnectionCard', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    mockInvoke.mockReset();
+    mockDialogOpen.mockReset();
   });
 
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   });
 
   it('renders connection card with non-localhost http:// warning when backend is unreachable or incompatible', async () => {
@@ -642,5 +661,238 @@ describe('S3 AppShell & ConnectionCard', () => {
     expect(await screen.findByRole('region', { name: '配置模型服务' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '探测可用模型' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /挂载只读资料目录/ })).toBeInTheDocument();
+  });
+
+  it('M3 desktop mode connects to dynamic managed port without writing localStorage and wires native directory picker', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    const managedUrl = 'http://127.0.0.1:54321';
+    const requestedUrls: string[] = [];
+
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'get_managed_backend_status') {
+        return {
+          managed: true,
+          url: managedUrl,
+          pid: 9876,
+          bin_path: 'C:\\bin\\clinical-os.exe',
+          error: null,
+        };
+      }
+      return null;
+    });
+    mockDialogOpen.mockResolvedValueOnce('D:\\ClinicalRefs\\Heart');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth({ base_url: managedUrl }));
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig({ base_url: managedUrl }));
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.includes('/api/sources/mounts')) {
+        return jsonResponse({
+          ok: true,
+          mounts: { primary: null, saved_mounts: [], plugin_mounts: [] },
+        });
+      }
+      if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, files: [] });
+      if (url.endsWith('/api/status')) {
+        return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });
+      }
+      if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
+    });
+
+    render(<App />);
+
+    expect(await screen.findByRole('button', { name: '张某某' })).toBeInTheDocument();
+    expect(requestedUrls.some((u) => u.startsWith(managedUrl))).toBe(true);
+    expect(window.localStorage.getItem(BASE_URL_STORAGE_KEY)).toBeNull();
+    expect(getStoredBaseUrlOverride()).toBeNull();
+
+    // Open SourcesMountsModal and verify native directory picker button is wired
+    const quickNav = screen.getByLabelText('工作台快捷入口');
+    fireEvent.click(within(quickNav).getByRole('button', { name: '知识库' }));
+    const pickBtn = await screen.findByRole('button', { name: '选择目录' });
+    fireEvent.click(pickBtn);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('本地目录绝对路径')).toHaveValue('D:\\ClinicalRefs\\Heart'),
+    );
+    expect(mockDialogOpen).toHaveBeenCalledWith({
+      directory: true,
+      multiple: false,
+      title: '选择只读临床资料目录',
+    });
+  });
+
+  it('M3 desktop mode shows managed startup failure and retries local backend restart', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    const restartedUrl = 'http://127.0.0.1:54399';
+
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'get_managed_backend_status') {
+        return {
+          managed: false,
+          url: null,
+          pid: null,
+          bin_path: null,
+          error: '未找到 clinical-os 可执行文件',
+        };
+      }
+      if (cmd === 'restart_managed_backend') {
+        return {
+          managed: true,
+          url: restartedUrl,
+          pid: 1122,
+          bin_path: 'C:\\bin\\clinical-os.exe',
+          error: null,
+        };
+      }
+      return null;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith(restartedUrl) && url.endsWith('/api/health')) {
+        return jsonResponse(makeMockHealth({ base_url: restartedUrl }));
+      }
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig({ base_url: restartedUrl }));
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText('本机托管服务启动失败')).toBeInTheDocument();
+    expect(screen.getByText(/未找到 clinical-os 可执行文件/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '重试启动本机服务' }));
+    expect(await screen.findByRole('button', { name: /新会话/ })).toBeInTheDocument();
+    expect(mockInvoke).toHaveBeenCalledWith('restart_managed_backend');
+    expect(getStoredBaseUrlOverride()).toBeNull();
+  });
+
+  it('M2/M3 timeline correction action carries targetCommitOid through ReviewPanel into ConfirmMergeModal', async () => {
+    const targetOid = 'abcdef1234567890abcdef1234567890abcdef12';
+    const historyEntry = {
+      commit_oid: targetOid,
+      parent_oids: [],
+      raw_message: '首诊记录',
+      subject: '首诊入院记录',
+      effective: true,
+      trailers: { occurred_at: '2026-12-01', clinical_kind: 'visit' },
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/cases/case-zhang')) {
+        return jsonResponse({
+          ok: true,
+          case: {
+            ...SAMPLE_CASES[0],
+            main_files: [{ blob_oid: 'b1', path: 'visit.md' }],
+            main_history: [historyEntry],
+          },
+        });
+      }
+      if (url.endsWith('/api/cases/case-zhang/timeline')) {
+        return jsonResponse({
+          ok: true,
+          case_id: 'case-zhang',
+          entries: [
+            {
+              commit_oid: targetOid,
+              occurred_at: '2026-12-01',
+              kind: 'visit',
+              subject: '首诊入院记录',
+              effective: true,
+              corrects_commit: null,
+              corrected_by: [],
+            },
+          ],
+        });
+      }
+      if (url.includes('/branches/work') && url.endsWith('/preview')) {
+        return jsonResponse({
+          ok: true,
+          preview: {
+            branch_name: 'work/draft-20261218-183000-a1b2',
+            main_head: targetOid,
+            branch_head: 'oid-work-1',
+            merge_base: targetOid,
+            has_conflicts: false,
+            conflict_paths: [],
+            diffs: [],
+            verify_report: {
+              branch_head: 'oid-work-1',
+              generated_at: '2026-12-18T10:00:00Z',
+              check_specs: [],
+              results: [],
+              pass_count: 0,
+              unverified_count: 0,
+              fail_count: 0,
+              overall_status: 'UNVERIFIED',
+              claims_stale: false,
+              report_sha256: 'rep-sha-corr',
+            },
+          },
+          report: {
+            branch_head: 'oid-work-1',
+            generated_at: '2026-12-18T10:00:00Z',
+            check_specs: [],
+            results: [],
+            pass_count: 0,
+            unverified_count: 0,
+            fail_count: 0,
+            overall_status: 'UNVERIFIED',
+            claims_stale: false,
+            report_sha256: 'rep-sha-corr',
+          },
+          proposal_draft: {
+            kind: 'visit',
+            occurred_at: '2026-12-18T10:15:00Z',
+            summary: '冲正说明',
+          },
+          main_history: [historyEntry],
+          default_confirmed_by: 'doc',
+          default_occurred_at: '2026-12-18T10:15:00Z',
+        });
+      }
+      if (url.includes('/files')) {
+        return jsonResponse({ ok: true, branch: 'main', read_only: true, files: [], proposal_draft: null });
+      }
+      if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, files: [] });
+      if (url.endsWith('/api/status')) return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });
+      return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
+    });
+
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '张某某' }));
+    const reviewBtn = await screen.findByRole('button', { name: '审阅' });
+    await waitFor(() => expect(reviewBtn).toBeEnabled());
+    fireEvent.click(reviewBtn);
+
+    const drawer = await screen.findByLabelText('审阅抽屉');
+    fireEvent.click(within(drawer).getByRole('tab', { name: '时间线与账本' }));
+
+    const corrBtn = await within(drawer).findByRole('button', { name: /发起红字冲正/ });
+    fireEvent.click(corrBtn);
+
+    const banner = await within(drawer).findByTestId('pending-correction-banner');
+    expect(banner).toHaveTextContent(targetOid.slice(0, 8));
+
+    const confirmBtn = await within(drawer).findByRole('button', { name: '确认·留痕并合入' });
+    await waitFor(() => expect(confirmBtn).toBeEnabled());
+    fireEvent.click(confirmBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('临床记录类型')).toHaveValue('correction');
+    expect(within(dialog).getByLabelText('被冲正历史记录')).toHaveValue(targetOid);
   });
 });

@@ -12,7 +12,12 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { getBrandingConfig } from '../../config/branding';
-import { DEFAULT_BASE_URL, isInsecureRemoteHttp } from '../../config/connection';
+import {
+  getStoredBaseUrlOverride,
+  DEFAULT_BASE_URL,
+  isInsecureRemoteHttp,
+} from '../../config/connection';
+import type { ManagedBackendStatus } from '../../desktop/bridge';
 import {
   getLocalDensity,
   getPolicyConfig,
@@ -54,6 +59,11 @@ export interface SettingsModalProps {
   sessionId?: string | null;
   mcpServers?: McpServerSummary[];
   mcpDiagnostics?: McpDiagnosticItem[];
+  isDesktop?: boolean;
+  managedBackend?: ManagedBackendStatus | null;
+  usingManagedBackend?: boolean;
+  onUseManagedBackend?: () => Promise<unknown> | void;
+  onRestartLocalBackend?: () => Promise<unknown> | void;
   onReconnect: (nextUrl: string) => void;
   onProviderSaved?: () => Promise<void> | void;
   onMcpReloaded?: (summary: McpSummary) => void;
@@ -105,7 +115,7 @@ const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
     id: 'clinician',
     label: '个人偏好',
     title: '个人临床偏好',
-    desc: '自由 Markdown（CLINICIAN.md），仅用于个人书写风格与协作习惯。',
+    desc: '自由 Markdown，仅用于个人书写风格与协作习惯。',
     icon: <UserCog className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
   },
   {
@@ -134,6 +144,11 @@ export function SettingsModal({
   sessionId,
   mcpServers = [],
   mcpDiagnostics = [],
+  isDesktop = false,
+  managedBackend = null,
+  usingManagedBackend = false,
+  onUseManagedBackend,
+  onRestartLocalBackend,
   onReconnect,
   onProviderSaved,
   onMcpReloaded,
@@ -146,6 +161,7 @@ export function SettingsModal({
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
   const [density, setDensity] = useState<UiDensity>(() => getLocalDensity() ?? policy.density);
+  const [restartingLocal, setRestartingLocal] = useState(false);
 
   useEffect(() => {
     setDraftUrl(baseUrl);
@@ -172,6 +188,17 @@ export function SettingsModal({
   if (!open) return null;
 
   const insecureHttp = isInsecureRemoteHttp(draftUrl);
+  const hasStoredOverride = isDesktop && Boolean(getStoredBaseUrlOverride());
+
+  const handleRestartLocal = async () => {
+    if (!onRestartLocalBackend || restartingLocal) return;
+    setRestartingLocal(true);
+    try {
+      await onRestartLocalBackend();
+    } finally {
+      setRestartingLocal(false);
+    }
+  };
 
   const handleThemeChange = (next: ThemePreference) => {
     setThemePreference(next);
@@ -279,53 +306,113 @@ export function SettingsModal({
             )}
 
             {activeTab === 'connection' && (
-              <section className="infra-section" aria-label="远程服务地址设置">
-                <form onSubmit={handleReconnectSubmit} className="flex flex-col gap-3">
-                  <div className="infra-field">
-                    <label htmlFor="settings-base-url" className="infra-label">
-                      后端服务地址
-                    </label>
-                    <input
-                      id="settings-base-url"
-                      type="url"
-                      className="infra-input infra-input--mono"
-                      value={draftUrl}
-                      onChange={(e) => setDraftUrl(e.target.value)}
-                      placeholder={DEFAULT_BASE_URL}
-                    />
-                  </div>
-
-                  {insecureHttp && (
-                    <div className="infra-banner infra-banner--warn" role="alert">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>
-                        非本机明文 http:// 地址存在传输暴露风险，建议使用 https:// 或受信任内网。
+              <>
+                {isDesktop && (
+                  <section className="infra-section" aria-label="本机托管服务状态">
+                    <div className="infra-section-header">
+                      <h4 className="infra-section-title">本机托管服务</h4>
+                      <span className="infra-chip">
+                        {managedBackend?.error
+                          ? '启动失败'
+                          : managedBackend?.url
+                            ? usingManagedBackend
+                              ? '当前使用中'
+                              : '运行中'
+                            : '未就绪'}
                       </span>
                     </div>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2">
-                    {draftUrl.trim() !== DEFAULT_BASE_URL ? (
-                      <button
-                        type="button"
-                        className="infra-btn infra-btn--ghost"
-                        onClick={() => {
-                          setDraftUrl(DEFAULT_BASE_URL);
-                          onReconnect(DEFAULT_BASE_URL);
-                        }}
-                      >
-                        恢复本机默认
-                      </button>
-                    ) : (
-                      <span />
+                    <div className="infra-kv-grid">
+                      <span className="infra-kv-key">动态端口端点</span>
+                      <span className="infra-kv-value infra-mono">
+                        {managedBackend?.url ?? '—'}
+                      </span>
+                      <span className="infra-kv-key">进程编号（PID）</span>
+                      <span className="infra-kv-value infra-mono">
+                        {managedBackend?.pid ?? '—'}
+                      </span>
+                    </div>
+                    {managedBackend?.error && (
+                      <div className="infra-banner infra-banner--error" role="alert">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>启动失败：{managedBackend.error}</span>
+                      </div>
                     )}
-                    <button type="submit" className="infra-btn infra-btn--primary">
-                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      重新连接
-                    </button>
-                  </div>
-                </form>
-              </section>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {onUseManagedBackend && (!usingManagedBackend || hasStoredOverride) && (
+                        <button
+                          type="button"
+                          className="infra-btn infra-btn--secondary"
+                          onClick={() => void onUseManagedBackend()}
+                        >
+                          恢复本机托管服务
+                        </button>
+                      )}
+                      {onRestartLocalBackend && (
+                        <button
+                          type="button"
+                          className="infra-btn infra-btn--secondary"
+                          disabled={restartingLocal}
+                          onClick={() => void handleRestartLocal()}
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${restartingLocal ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          {restartingLocal ? '重启中…' : '重启本机服务'}
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                <section className="infra-section" aria-label="远程服务地址设置">
+                  <form onSubmit={handleReconnectSubmit} className="flex flex-col gap-3">
+                    <div className="infra-field">
+                      <label htmlFor="settings-base-url" className="infra-label">
+                        后端服务地址
+                      </label>
+                      <input
+                        id="settings-base-url"
+                        type="url"
+                        className="infra-input infra-input--mono"
+                        value={draftUrl}
+                        onChange={(e) => setDraftUrl(e.target.value)}
+                        placeholder={DEFAULT_BASE_URL}
+                      />
+                    </div>
+
+                    {insecureHttp && (
+                      <div className="infra-banner infra-banner--warn" role="alert">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          非本机明文 http:// 地址存在传输暴露风险，建议使用 https:// 或受信任内网。
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2">
+                      {!isDesktop && draftUrl.trim() !== DEFAULT_BASE_URL ? (
+                        <button
+                          type="button"
+                          className="infra-btn infra-btn--ghost"
+                          onClick={() => {
+                            setDraftUrl(DEFAULT_BASE_URL);
+                            onReconnect(DEFAULT_BASE_URL);
+                          }}
+                        >
+                          恢复本机默认
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      <button type="submit" className="infra-btn infra-btn--primary">
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        重新连接
+                      </button>
+                    </div>
+                  </form>
+                </section>
+              </>
             )}
 
             {activeTab === 'appearance' && (

@@ -352,7 +352,11 @@ describe('M2 infra modals and ProviderSetupCard', () => {
       />,
     );
 
-    expect(screen.getByText(/严禁写入任何具体患者事实/)).toBeInTheDocument();
+    const privacyText = screen.getByText(/严禁写入任何具体患者事实/);
+    const privacyBanner = privacyText.closest('.infra-banner');
+    expect(privacyBanner).toHaveClass('infra-banner--neutral');
+    expect(privacyBanner).not.toHaveClass('infra-banner--error');
+    expect(screen.queryByText(/自由 Markdown（CLINICIAN\.md）/)).not.toBeInTheDocument();
     expect(await screen.findByDisplayValue('- 简洁分点')).toBeInTheDocument();
     expect(screen.getByText('已加载')).toBeInTheDocument();
     expect(screen.getByText('已固定快照')).toBeInTheDocument();
@@ -425,6 +429,7 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     expect(screen.getByText('3. 插件与诊断')).toBeInTheDocument();
     expect(screen.getByText('4. 个人偏好状态')).toBeInTheDocument();
     expect(screen.getByText('5. 病例概览')).toBeInTheDocument();
+    expect(screen.getByText('离线演示 (mock)')).toBeInTheDocument();
     expect(screen.getByText('演示病例')).toBeInTheDocument();
     expect(calls).toBe(1);
 
@@ -475,5 +480,43 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     // Switch to MCP 工具 tab
     fireEvent.click(screen.getByRole('tab', { name: 'MCP 工具' }));
     expect(screen.getByText(/外部工具返回仅作观察参考 · 非绿灯/)).toBeInTheDocument();
+  });
+
+  it('SettingsModal renders desktop managed backend status and actions on connection tab', async () => {
+    window.localStorage.setItem('clinical_os_studio.base_url', 'https://remote.clinic:8443');
+    const onUseManaged = vi.fn();
+    const onRestart = vi.fn();
+
+    render(
+      <SettingsModal
+        open
+        initialTab="connection"
+        baseUrl="https://remote.clinic:8443"
+        providerConfig={BASE_PROVIDER_CONFIG}
+        isDesktop
+        managedBackend={{
+          managed: true,
+          url: 'http://127.0.0.1:55111',
+          pid: 6789,
+          bin_path: 'C:\\bin\\clinical-os.exe',
+          error: null,
+        }}
+        usingManagedBackend={false}
+        onUseManagedBackend={onUseManaged}
+        onRestartLocalBackend={onRestart}
+        onReconnect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.getByText('本机托管服务')).toBeInTheDocument();
+    expect(screen.getByText('http://127.0.0.1:55111')).toBeInTheDocument();
+    expect(screen.getByText('6789')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复本机托管服务' }));
+    expect(onUseManaged).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '重启本机服务' }));
+    await waitFor(() => expect(onRestart).toHaveBeenCalledTimes(1));
   });
 });

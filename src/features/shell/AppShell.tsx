@@ -2,6 +2,7 @@ import { AlertTriangle, FileCheck2, PanelLeftOpen, Settings2, X } from 'lucide-r
 import { useMemo, useRef, useState } from 'react';
 import { getBrandingConfig } from '../../config/branding';
 import { getPolicyConfig } from '../../config/policy';
+import { isMacDesktop, pickDirectory } from '../../desktop/bridge';
 import { useActiveThread } from '../../state/store';
 import {
   SourceObservationPanel,
@@ -53,11 +54,13 @@ export function AppShell() {
   const activeThread = useActiveThread();
   const branding = getBrandingConfig();
   const policy = getPolicyConfig();
+  const macDesktop = isMacDesktop();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<RightDrawerTab>('review');
   const [reviewRefreshNonce, setReviewRefreshNonce] = useState(0);
+  const [pendingCorrectionOid, setPendingCorrectionOid] = useState<string | null>(null);
   const [sourceJumpTarget, setSourceJumpTarget] = useState<SourceJumpTarget | null>(null);
   const jumpSeqRef = useRef(0);
 
@@ -104,6 +107,10 @@ export function AppShell() {
         errorInfo={ws.connectionError}
         connecting={false}
         onReconnect={ws.reconnect}
+        isDesktop={ws.isDesktop}
+        managedBackend={ws.managedBackend}
+        onRestartLocalBackend={ws.isDesktop ? ws.restartLocalBackend : undefined}
+        onUseManagedBackend={ws.isDesktop ? ws.useManagedBackend : undefined}
       />
     );
   }
@@ -187,7 +194,8 @@ export function AppShell() {
     setDrawerOpen(true);
   };
 
-  const handleOpenMergeCorrection = (_targetCommitOid: string) => {
+  const handleOpenMergeCorrection = (targetCommitOid: string) => {
+    setPendingCorrectionOid(targetCommitOid);
     setDrawerTab('review');
     setDrawerOpen(true);
     setReviewRefreshNonce((n) => n + 1);
@@ -213,6 +221,7 @@ export function AppShell() {
         health={ws.health}
         getSessionSummary={ws.getSessionSummary}
         onStartNewSession={() => {
+          setPendingCorrectionOid(null);
           ws.startNewUnassignedSession();
           setDrawerOpen(false);
         }}
@@ -220,6 +229,9 @@ export function AppShell() {
           void ws.startNewDraftInCase(caseId);
         }}
         onSelectCase={(caseId) => {
+          if (caseId !== ws.activeCaseId) {
+            setPendingCorrectionOid(null);
+          }
           void ws.selectCase(caseId);
         }}
         onCreateCase={ws.createNewCase}
@@ -239,10 +251,17 @@ export function AppShell() {
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Seamless frameless topbar */}
         <header
+          data-tauri-drag-region={macDesktop ? '' : undefined}
           className="flex shrink-0 items-center justify-between px-4 sm:px-6"
-          style={{ height: 'var(--topbar-height)' }}
+          style={{
+            height: 'var(--topbar-height)',
+            ...(macDesktop && sidebarCollapsed ? { paddingLeft: '76px', paddingTop: '4px' } : null),
+          }}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div
+            data-tauri-drag-region={macDesktop ? '' : undefined}
+            className="flex min-w-0 flex-1 items-center gap-2.5"
+          >
             {sidebarCollapsed && (
               <button
                 type="button"
@@ -256,6 +275,7 @@ export function AppShell() {
             )}
 
             <h1
+              data-tauri-drag-region={macDesktop ? '' : undefined}
               className="truncate text-sm font-medium"
               style={{ color: 'var(--ink-primary)' }}
             >
@@ -508,9 +528,12 @@ export function AppShell() {
             caseId={ws.activeCaseId}
             branchName={ws.activeBranch}
             refreshNonce={reviewRefreshNonce}
+            pendingCorrectionOid={pendingCorrectionOid}
+            onClearPendingCorrection={() => setPendingCorrectionOid(null)}
             onInspectSource={handleInspectSource}
             onRequestClose={() => setDrawerOpen(false)}
             onMergeSucceeded={async (params) => {
+              setPendingCorrectionOid(null);
               setDrawerOpen(false);
               await ws.handleMergeSucceeded(params);
             }}
@@ -541,6 +564,7 @@ export function AppShell() {
         open={sourcesMountsOpen}
         baseUrl={ws.baseUrl}
         locked={policy.lockSourceMounts}
+        onPickDirectory={ws.isDesktop ? () => pickDirectory('选择只读临床资料目录') : undefined}
         onMountsChanged={async () => {
           await Promise.allSettled([ws.refreshSourceFiles(), ws.refreshWorkspaceStatus()]);
         }}
@@ -562,6 +586,11 @@ export function AppShell() {
         branch={ws.activeBranch}
         sessionId={activeThread.sessionId}
         mcpServers={ws.workspaceStatus?.mcp_servers ?? []}
+        isDesktop={ws.isDesktop}
+        managedBackend={ws.managedBackend}
+        usingManagedBackend={ws.usingManagedBackend}
+        onUseManagedBackend={ws.isDesktop ? ws.useManagedBackend : undefined}
+        onRestartLocalBackend={ws.isDesktop ? ws.restartLocalBackend : undefined}
         onReconnect={ws.reconnect}
         onProviderSaved={() => ws.refreshProviderAndHealth()}
         onMcpReloaded={() => void ws.refreshWorkspaceStatus()}

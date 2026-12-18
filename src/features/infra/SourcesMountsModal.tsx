@@ -1,4 +1,4 @@
-import { AlertTriangle, FolderOpen, Lock, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, FolderOpen, Lock, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { addSourceMount, listSourceMounts, removeSourceMount } from '../../transport/sources';
 import type { MountEntry, MountsResponse } from '../../transport/types';
@@ -171,7 +171,8 @@ export function SourcesMountsModal({
       )}
 
       {notice && (
-        <div className="infra-banner infra-banner--pass" role="status">
+        <div className="infra-banner infra-banner--neutral" role="status">
+          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{notice}</span>
         </div>
       )}

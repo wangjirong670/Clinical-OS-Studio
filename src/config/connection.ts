@@ -24,6 +24,28 @@ export function normalizeBaseUrl(rawUrl: string): string {
 }
 
 /**
+ * Returns the user's explicitly saved backend base URL override from localStorage,
+ * or null if no manual override has been persisted.
+ * Managed desktop dynamic ports MUST NOT be written into localStorage.
+ */
+export function getStoredBaseUrlOverride(): string | null {
+  const storage = getSafeStorage();
+  const stored = storage?.getItem(BASE_URL_STORAGE_KEY);
+  if (typeof stored === 'string' && stored.trim().length > 0) {
+    return normalizeBaseUrl(stored);
+  }
+  return null;
+}
+
+/**
+ * Clears any user-persisted backend base URL override so the app falls back
+ * to the managed local backend (desktop) or default endpoint (web).
+ */
+export function clearStoredBaseUrlOverride(): void {
+  clearBaseUrl();
+}
+
+/**
  * Resolves the clinical-os backend base URL.
  * Priority: VITE_CLINICAL_OS_URL -> localStorage -> http://127.0.0.1:3000
  */
@@ -37,10 +59,9 @@ export function resolveBaseUrl(envOverride?: string): string {
     return normalizeBaseUrl(envUrl);
   }
 
-  const storage = getSafeStorage();
-  const stored = storage?.getItem(BASE_URL_STORAGE_KEY);
-  if (typeof stored === 'string' && stored.trim().length > 0) {
-    return normalizeBaseUrl(stored);
+  const stored = getStoredBaseUrlOverride();
+  if (stored) {
+    return stored;
   }
 
   return DEFAULT_BASE_URL;

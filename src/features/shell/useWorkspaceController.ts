@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { persistBaseUrl, resolveBaseUrl } from '../../config/connection';
+import {
+  clearStoredBaseUrlOverride,
+  getStoredBaseUrlOverride,
+  persistBaseUrl,
+  resolveBaseUrl,
+} from '../../config/connection';
+import {
+  getManagedBackendStatus,
+  isTauriDesktop,
+  restartManagedBackend,
+  type ManagedBackendStatus,
+} from '../../desktop/bridge';
 import { makeDraftBranchName, pickDefaultWorkBranch } from '../../state/branching';
 import { useAppDispatch, useAppState } from '../../state/store';
 import { makeCaseThreadKey, makeUnassignedThreadKey } from '../../state/types';
@@ -65,7 +76,12 @@ export function useWorkspaceController() {
   const threadsRef = useRef(appState.threads);
   threadsRef.current = appState.threads;
 
+  const isDesktop = isTauriDesktop();
   const [baseUrl, setBaseUrl] = useState<string>(() => resolveBaseUrl());
+  const [managedBackend, setManagedBackend] = useState<ManagedBackendStatus | null>(null);
+  const [usingManagedBackend, setUsingManagedBackend] = useState<boolean>(
+    () => isDesktop && !getStoredBaseUrlOverride(),
+  );
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
   const [connectionError, setConnectionError] = useState<ConnectionErrorInfo | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -166,21 +182,167 @@ export function useWorkspaceController() {
     [dispatch],
   );
 
+  const bootedRef = useRef(false);
+
   useEffect(() => {
-    void connectToBackend(baseUrl);
-  }, [baseUrl, connectToBackend]);
+    if (bootedRef.current) return;
+    bootedRef.current = true;
+
+    if (!isDesktop) {
+      void connectToBackend(baseUrl);
+      return;
+    }
+
+    const envUrl = (import.meta.env?.VITE_CLINICAL_OS_URL as string | undefined)?.trim();
+    const hasExplicitOverride = Boolean(envUrl || getStoredBaseUrlOverride());
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const status = await getManagedBackendStatus();
+        if (cancelled) return;
+        setManagedBackend(status);
+
+        if (hasExplicitOverride) {
+          const target = resolveBaseUrl();
+          setUsingManagedBackend(false);
+          setBaseUrl(target);
+          void connectToBackend(target);
+          return;
+        }
+
+        setUsingManagedBackend(true);
+        if (status.url) {
+          // NEVER write dynamic desktop managed ports into localStorage.
+          setBaseUrl(status.url);
+          void connectToBackend(status.url);
+        } else {
+          setConnectionStatus('offline');
+          setConnectionError({
+            message: status.error || '本机托管服务未启动或未就绪',
+            isIncompatible: false,
+          });
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const message = err instanceof Error ? err.message : '读取本机托管服务状态失败';
+        setManagedBackend({
+          managed: false,
+          url: null,
+          pid: null,
+          bin_path: null,
+          error: message,
+        });
+        if (hasExplicitOverride) {
+          const target = resolveBaseUrl();
+          setUsingManagedBackend(false);
+          setBaseUrl(target);
+          void connectToBackend(target);
+        } else {
+          setUsingManagedBackend(true);
+          setConnectionStatus('offline');
+          setConnectionError({ message, isIncompatible: false });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [baseUrl, connectToBackend, isDesktop]);
 
   const reconnect = useCallback(
     (nextRawUrl: string) => {
       const saved = persistBaseUrl(nextRawUrl);
-      if (saved === baseUrl) {
-        void connectToBackend(saved);
-      } else {
-        setBaseUrl(saved);
-      }
+      setUsingManagedBackend(false);
+      setBaseUrl(saved);
+      void connectToBackend(saved);
     },
-    [baseUrl, connectToBackend],
+    [connectToBackend],
   );
+
+  const useManagedBackend = useCallback(async () => {
+    clearStoredBaseUrlOverride();
+    if (!isDesktop) {
+      const fallback = resolveBaseUrl();
+      setUsingManagedBackend(false);
+      setBaseUrl(fallback);
+      void connectToBackend(fallback);
+      return;
+    }
+
+    setConnectionStatus('connecting');
+    setConnectionError(null);
+    setUsingManagedBackend(true);
+    try {
+      const status = await getManagedBackendStatus();
+      setManagedBackend(status);
+      if (status.url) {
+        setBaseUrl(status.url);
+        void connectToBackend(status.url);
+      } else {
+        setConnectionStatus('offline');
+        setConnectionError({
+          message: status.error || '本机托管服务未启动或未就绪',
+          isIncompatible: false,
+        });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '读取本机托管服务状态失败';
+      setManagedBackend({
+        managed: false,
+        url: null,
+        pid: null,
+        bin_path: null,
+        error: message,
+      });
+      setConnectionStatus('offline');
+      setConnectionError({ message, isIncompatible: false });
+    }
+  }, [connectToBackend, isDesktop]);
+
+  const restartLocalBackend = useCallback(async (): Promise<ManagedBackendStatus | null> => {
+    if (!isDesktop) return null;
+    const shouldFollowManaged = usingManagedBackend || !getStoredBaseUrlOverride();
+    if (shouldFollowManaged) {
+      setConnectionStatus('connecting');
+      setConnectionError(null);
+    }
+    try {
+      const status = await restartManagedBackend();
+      setManagedBackend(status);
+      if (shouldFollowManaged) {
+        setUsingManagedBackend(true);
+        if (status.url) {
+          setBaseUrl(status.url);
+          void connectToBackend(status.url);
+        } else {
+          setConnectionStatus('offline');
+          setConnectionError({
+            message: status.error || '重启本机托管服务失败',
+            isIncompatible: false,
+          });
+        }
+      }
+      return status;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '重启本机托管服务失败';
+      const failed: ManagedBackendStatus = {
+        managed: false,
+        url: null,
+        pid: null,
+        bin_path: null,
+        error: message,
+      };
+      setManagedBackend(failed);
+      if (shouldFollowManaged) {
+        setUsingManagedBackend(true);
+        setConnectionStatus('offline');
+        setConnectionError({ message, isIncompatible: false });
+      }
+      return failed;
+    }
+  }, [connectToBackend, isDesktop, usingManagedBackend]);
 
   const loadBranchContext = useCallback(
     async (
@@ -640,6 +802,9 @@ export function useWorkspaceController() {
 
   return {
     baseUrl,
+    isDesktop,
+    managedBackend,
+    usingManagedBackend,
     connectionStatus,
     connectionError,
     health,
@@ -660,6 +825,8 @@ export function useWorkspaceController() {
     loadingCase,
     workspaceError,
     reconnect,
+    useManagedBackend,
+    restartLocalBackend,
     refreshProviderAndHealth,
     refreshWorkspaceStatus,
     refreshSourceFiles,

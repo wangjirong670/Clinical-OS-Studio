@@ -21,6 +21,21 @@ export interface DoctorModalProps {
   onClose: () => void;
 }
 
+function formatProviderTypeLabel(raw: string): string {
+  switch (raw) {
+    case 'openai-chat':
+      return 'OpenAI 兼容对话';
+    case 'openai-responses':
+      return 'OpenAI Responses';
+    case 'anthropic-messages':
+      return 'Anthropic Messages';
+    case 'mock':
+      return '离线演示 (mock)';
+    default:
+      return raw || '未知';
+  }
+}
+
 export function DoctorPanel({
   active = true,
   baseUrl,
@@ -103,7 +118,9 @@ export function DoctorPanel({
             </div>
             <div className="infra-kv-grid">
               <span className="infra-kv-key">接口类型</span>
-              <span className="infra-kv-value infra-mono">{report.provider.provider}</span>
+              <span className="infra-kv-value">
+                {formatProviderTypeLabel(report.provider.provider)}
+              </span>
               <span className="infra-kv-key">当前模型</span>
               <span className="infra-kv-value infra-mono">{report.provider.model}</span>
               <span className="infra-kv-key">服务地址</span>

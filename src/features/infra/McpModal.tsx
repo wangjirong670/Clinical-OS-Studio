@@ -1,4 +1,4 @@
-import { AlertTriangle, Lock, RefreshCw, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Check, Lock, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
 import { reloadMcp } from '../../transport/system';
 import type { McpDiagnosticItem, McpServerSummary, McpSummary } from '../../transport/types';
@@ -71,7 +71,8 @@ export function McpPanel({
       )}
 
       {notice && (
-        <div className="infra-banner infra-banner--pass" role="status">
+        <div className="infra-banner infra-banner--neutral" role="status">
+          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{notice}</span>
         </div>
       )}

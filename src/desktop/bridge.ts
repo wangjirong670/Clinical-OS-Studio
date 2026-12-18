@@ -1,0 +1,85 @@
+export interface ManagedBackendStatus {
+  managed: boolean;
+  url: string | null;
+  pid: number | null;
+  bin_path: string | null;
+  error: string | null;
+}
+
+const UNMANAGED_STATUS: ManagedBackendStatus = {
+  managed: false,
+  url: null,
+  pid: null,
+  bin_path: null,
+  error: null,
+};
+
+/**
+ * Returns true when running inside the Tauri 2 desktop webview.
+ * Safe in SSR and plain browser environments.
+ */
+export function isTauriDesktop(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+/**
+ * Returns true when running inside the Tauri 2 desktop webview on macOS,
+ * used to reserve native traffic-light spacing and drag regions.
+ */
+export function isMacDesktop(): boolean {
+  if (!isTauriDesktop() || typeof navigator === 'undefined') {
+    return false;
+  }
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const platform = nav.userAgentData?.platform || navigator.platform || navigator.userAgent || '';
+  return /mac/i.test(platform);
+}
+
+/**
+ * Queries the thin Tauri Rust host for the locally managed clinical-os backend status.
+ * Gracefully degrades to an unmanaged status in plain browsers.
+ */
+export async function getManagedBackendStatus(): Promise<ManagedBackendStatus> {
+  if (!isTauriDesktop()) {
+    return { ...UNMANAGED_STATUS };
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<ManagedBackendStatus>('get_managed_backend_status');
+}
+
+/**
+ * Requests the Tauri Rust host to restart the locally managed clinical-os backend.
+ * Gracefully degrades to an unmanaged status in plain browsers.
+ */
+export async function restartManagedBackend(): Promise<ManagedBackendStatus> {
+  if (!isTauriDesktop()) {
+    return { ...UNMANAGED_STATUS };
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<ManagedBackendStatus>('restart_managed_backend');
+}
+
+/**
+ * Opens a native OS directory picker dialog via @tauri-apps/plugin-dialog.
+ * Returns null when cancelled or when running in a plain browser.
+ */
+export async function pickDirectory(title?: string): Promise<string | null> {
+  if (!isTauriDesktop()) {
+    return null;
+  }
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const selected: unknown = await open({
+    directory: true,
+    multiple: false,
+    title,
+  });
+  if (typeof selected === 'string') {
+    const trimmed = selected.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(selected) && typeof selected[0] === 'string') {
+    const trimmed = selected[0].trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  return null;
+}

@@ -104,7 +104,7 @@ export function ClinicianPrefsPanel({
 
   return (
     <div className="infra-panel-stack">
-      <div className="infra-banner infra-banner--error" role="alert">
+      <div className="infra-banner infra-banner--neutral" role="note">
         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>
           <strong>隐私与边界红线：</strong>
@@ -168,7 +168,7 @@ export function ClinicianPrefsPanel({
 
       {saveMessage && (
         <div
-          className={`infra-banner ${requiresNewSession ? 'infra-banner--warn' : 'infra-banner--pass'}`}
+          className={`infra-banner ${requiresNewSession ? 'infra-banner--warn' : 'infra-banner--neutral'}`}
           role="status"
         >
           {requiresNewSession ? (
@@ -208,7 +208,7 @@ export function ClinicianPrefsModal({
     <InfraModal
       open={open}
       title="个人临床偏好"
-      subtitle="自由 Markdown（CLINICIAN.md），仅影响书写风格与协作习惯"
+      subtitle="自由 Markdown，仅用于个人书写风格与协作习惯"
       wide
       onClose={onClose}
       footer={

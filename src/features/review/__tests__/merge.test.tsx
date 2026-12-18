@@ -693,4 +693,44 @@ describe('S7 inline draft editing + ConfirmMergeModal + system_receipt', () => {
     });
     expect(branchContent).toBe('# 复诊\n手工微调后的完整记录\n');
   });
+
+  it('prefills correction kind and corrects_commit from pendingCorrectionOid and clears on cancel', async () => {
+    const onClear = vi.fn();
+    const targetOid = 'mh-1234567890';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/preview')) return jsonResponse(makePreview());
+      if (url.includes('/files')) {
+        return jsonResponse({ ok: true, branch: 'main', read_only: true, files: [], proposal_draft: null });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(
+      <AppStateProvider initialThreadKey={makeCaseThreadKey('c1', 'work/b1', null)}>
+        <ReviewPanel
+          open={true}
+          baseUrl="http://127.0.0.1:3000"
+          caseId="c1"
+          branchName="work/b1"
+          pendingCorrectionOid={targetOid}
+          onClearPendingCorrection={onClear}
+        />
+      </AppStateProvider>,
+    );
+
+    const banner = await screen.findByTestId('pending-correction-banner');
+    expect(banner).toHaveTextContent('mh-12345');
+
+    const openBtn = await screen.findByRole('button', { name: '确认·留痕并合入' });
+    await waitFor(() => expect(openBtn).toBeEnabled());
+    fireEvent.click(openBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('临床记录类型')).toHaveValue('correction');
+    expect(within(dialog).getByLabelText('被冲正历史记录')).toHaveValue(targetOid);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
 });

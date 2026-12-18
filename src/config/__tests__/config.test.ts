@@ -7,7 +7,9 @@ import {
   MAX_DRAWER_WIDTH,
   MIN_DRAWER_WIDTH,
   clearBaseUrl,
+  clearStoredBaseUrlOverride,
   getDrawerWidthPreference,
+  getStoredBaseUrlOverride,
   isInsecureRemoteHttp,
   persistBaseUrl,
   resolveBaseUrl,
@@ -61,6 +63,18 @@ describe('connection config', () => {
     clearBaseUrl();
     expect(window.localStorage.getItem(BASE_URL_STORAGE_KEY)).toBeNull();
     expect(resolveBaseUrl('')).toBe(DEFAULT_BASE_URL);
+  });
+
+  it('exposes explicit stored override helpers distinct from default resolution', () => {
+    expect(getStoredBaseUrlOverride()).toBeNull();
+    expect(resolveBaseUrl('')).toBe(DEFAULT_BASE_URL);
+
+    persistBaseUrl('https://remote.clinic.local:8443/');
+    expect(getStoredBaseUrlOverride()).toBe('https://remote.clinic.local:8443');
+
+    clearStoredBaseUrlOverride();
+    expect(getStoredBaseUrlOverride()).toBeNull();
+    expect(window.localStorage.getItem(BASE_URL_STORAGE_KEY)).toBeNull();
   });
 
   it('detects insecure remote http while allowing loopback and https', () => {

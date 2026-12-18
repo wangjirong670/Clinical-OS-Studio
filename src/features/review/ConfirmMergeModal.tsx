@@ -34,6 +34,7 @@ export interface ConfirmMergeModalProps {
   ackBinding: AckBinding | null;
   isStreamingOnBranch: boolean;
   isPreviewStale?: boolean;
+  initialCorrectionOid?: string | null;
   onAckChange: (acknowledged: boolean) => void;
   onPatchReport: (report: VerifyReport) => void;
   onRefreshPreview: () => void;
@@ -145,6 +146,7 @@ export function ConfirmMergeModal({
   ackBinding,
   isStreamingOnBranch,
   isPreviewStale = false,
+  initialCorrectionOid = null,
   onAckChange,
   onPatchReport,
   onRefreshPreview,
@@ -156,13 +158,17 @@ export function ConfirmMergeModal({
   const currentTuple = extractAckBinding(preview);
   const ackValid = isAckValid(ackBinding, currentTuple);
 
-  const initialKind = normalizeClinicalKind(preview.proposal_draft?.kind);
+  const normalizedInitialCorrection = initialCorrectionOid?.trim() || '';
+  const initialKind: ClinicalKind = normalizedInitialCorrection
+    ? 'correction'
+    : normalizeClinicalKind(preview.proposal_draft?.kind);
   const initialOccurredAt = preview.proposal_draft?.occurred_at || preview.default_occurred_at || '';
   const initialSubject =
     preview.proposal_draft?.subject || preview.proposal_draft?.summary || '';
   const initialConfirmedBy =
     preview.proposal_draft?.confirmed_by || preview.default_confirmed_by || '';
-  const initialCorrectsCommit = preview.proposal_draft?.corrects_commit || '';
+  const initialCorrectsCommit =
+    normalizedInitialCorrection || preview.proposal_draft?.corrects_commit || '';
 
   const [kind, setKind] = useState<ClinicalKind>(initialKind);
   const [occurredAt, setOccurredAt] = useState(initialOccurredAt);
@@ -201,13 +207,17 @@ export function ConfirmMergeModal({
     const justOpened = !wasOpenRef.current;
     wasOpenRef.current = true;
 
-    const nextKind = normalizeClinicalKind(preview.proposal_draft?.kind);
+    const nextNormalizedCorrection = initialCorrectionOid?.trim() || '';
+    const nextKind: ClinicalKind = nextNormalizedCorrection
+      ? 'correction'
+      : normalizeClinicalKind(preview.proposal_draft?.kind);
     const nextOccurred = preview.proposal_draft?.occurred_at || preview.default_occurred_at || '';
     const nextSubject =
       preview.proposal_draft?.subject || preview.proposal_draft?.summary || '';
     const nextConfirmedBy =
       preview.proposal_draft?.confirmed_by || preview.default_confirmed_by || '';
-    const nextCorrects = preview.proposal_draft?.corrects_commit || '';
+    const nextCorrects =
+      nextNormalizedCorrection || preview.proposal_draft?.corrects_commit || '';
 
     if (justOpened) {
       dirtyFieldsRef.current.clear();
@@ -257,7 +267,7 @@ export function ConfirmMergeModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, syncKey, isStreamingOnBranch]);
+  }, [open, syncKey, isStreamingOnBranch, initialCorrectionOid]);
 
   useEffect(() => {
     if (!open) return;
@@ -590,6 +600,12 @@ export function ConfirmMergeModal({
                       }}
                     >
                       <option value="">请选择需要冲正的正式记录…</option>
+                      {correctsCommit &&
+                        !preview.main_history.some((entry) => entry.commit_oid === correctsCommit) && (
+                          <option value={correctsCommit}>
+                            已选定目标（{correctsCommit.slice(0, 8)}）
+                          </option>
+                        )}
                       {preview.main_history.map((entry) => (
                         <option key={entry.commit_oid} value={entry.commit_oid}>
                           {formatHistoryOption(entry)}
