@@ -1,0 +1,17 @@
+# Local read-only reference repositories (never commit)
+_refs/
+
+# Node & build outputs
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Tauri / Rust build artifacts
+src-tauri/target/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
