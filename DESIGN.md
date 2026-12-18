@@ -137,23 +137,23 @@
 |---|---|---|
 | **运行与配置** | `GET /api/health` | `{ ok, provider, model, base_url, model_display_name?, context_window_tokens?, auto_compact_percent, input_modalities[] }` |
 | | `GET /api/workspace/status` | `{ ok, data_dir, source_dir, source_file_count, os_user, provider, model, base_url, context_window_tokens?, auto_compact_percent, input_modalities[], plugins[], mcp_servers[] }` |
-| | `GET \| POST /api/provider/config` | 读写 `provider`, `base_url`, `model`, `model_display_name`, `context_window_tokens`, `max_tokens`, `auto_compact_percent`, `input_modalities`, `has_api_key`, `api_key_source`, `persisted`, `model_profiles` |
+| | `GET \| POST /api/provider/config` | 读写 `provider`, `base_url`, `model`, `model_display_name`, `context_window_tokens`, `max_tokens`, `auto_compact_percent`, `input_modalities`, `has_api_key`, `api_key_source`, `persisted`, `model_profiles`（实测 `GET` 不含 `ok` 字段） |
 | | `POST /api/provider/probe` | 实时探测上游 `/models` 返回模型列表与模态/窗口元数据 |
 | | `GET /api/doctor` | 五组只读体检：`{ provider, sources, plugins, clinician, cases }` |
 | | `GET \| PUT /api/clinician` | 读写 `CLINICIAN.md`（写必须用 **`PUT`**）；`GET` 回 `{ path, exists, content, clinician_instructions_loaded, clinician_instructions_snapshot_taken }`；`PUT { content }` 回 `{ ok, path, exists, bytes, cleared, requires_new_session }` |
 | | `POST /api/mcp/reload` | 重载 `.mcp.json` → `{ ok, mcp: { initialized, servers[], diagnostics[] } }` |
-| **对话与会话** | `POST /api/chat` | 请求 `{ message, case_id?, branch?, session_id?, enable_tools?, attachments?: [{ id, filename? }] }`；响应头附 `x-clinical-session-id`；SSE `data: <json>` 事件类型：`reasoning_delta`, `content_delta`, `tool_call_completed`, `tool_call_started`, `tool_call_result`, `loop_warning`, `usage`, `compacted`, `done`, `interrupted`, `error` |
+| **对话与会话** | `POST /api/chat` | 请求 `{ message, case_id?, branch?, session_id?, enable_tools?, attachments?: [{ id, filename? }] }`（**实测 `@source:`/`@case:` 原样透传上游，无服务端展开**）；响应头附 `x-clinical-session-id`；SSE `data: <json>` 事件类型：`reasoning_delta`, `content_delta`, `tool_call_completed`, `tool_call_started`, `tool_call_result`, `loop_warning`, `usage`, `compacted`, `done`, `interrupted`, `error` |
 | | `POST /api/reset` | 重置内存会话 `{ case_id?, branch?, session_id? }` → `{ ok: true }` |
-| | `GET /api/sessions` | 查询 `?case_id=&branch=` → `{ ok, sessions[] }` |
-| | `GET /api/sessions/{session_id}` | 读取仓外 JSONL 记录 → `{ ok, session_id, records[], parse_errors }` |
-| | `POST /api/sessions/{session_id}/restore` | 恢复会话至活跃上下文 → `{ ok, session_id, records[], parse_errors }` |
+| | `GET /api/sessions` | 查询 `?case_id=&branch=` → `{ ok, sessions: string[] }`（**无参仅查 `scratch/_main`；仅传 `case_id` 查 `<case>/_main`；工作分支会话必传 `case_id` + `branch`**） |
+| | `GET /api/sessions/{session_id}` | 读取仓外 JSONL 记录（**病例/分支会话必传 `?case_id=&branch=`，否则查 `scratch/_main` 静默返回空 `records[]`**）→ `{ ok, session_id, records[], parse_errors }` |
+| | `POST /api/sessions/{session_id}/restore` | 恢复会话至活跃上下文（**病例/分支会话同样必传 `?case_id=&branch=`**）→ `{ ok, session_id, records[], parse_errors }` |
 | | `POST /api/sessions/compact` | `{ case_id?, branch?, session_id?, instruction? }` → `{ ok, compacted, epoch, folded_messages, kept_messages, summary, message? }` |
 | **病例与账本** | `GET \| POST /api/cases` | `GET` → `{ ok, cases[] }`；`POST { name }` → `201 { ok, case }` |
-| | `GET /api/cases/{case_id}` | `{ ok, case: { case_id, name, main_head, branches[], main_files[], main_history[], stale_locks[], main_monotonicity } }` |
+| | `GET /api/cases/{case_id}` | `{ ok, case: { case_id, name, main_head, branches[], main_files: [{ blob_oid, path }], main_history[], stale_locks[], main_monotonicity } }`（**`main_files` 不含 `content`/`size`，读 `main` 原文需调 `branches/main/files`**） |
 | | `GET \| POST /api/cases/{case_id}/branches` | `GET` → `{ ok, branches[] }`；`POST { name }` → `201 { ok, branch }` |
 | | `DELETE /api/cases/{case_id}/branches/{branch}` | 删除工作分支 → `{ ok, case_id, branch, deleted }` |
-| | `GET \| POST /api/cases/{case_id}/branches/{branch}/files` | `GET` → `{ ok, branch, head_oid?, read_only, files[], proposal_draft? }`；`POST { path, content, message? }` → `{ ok, branch, new_head_oid }` |
-| | `POST /api/cases/{case_id}/branches/{branch}/preview` | `{ run_verification?: true }` → `{ ok, preview, report?, proposal_draft?, main_history[], default_confirmed_by, default_occurred_at }` |
+| | `GET \| POST /api/cases/{case_id}/branches/{branch}/files` | `GET`（支持 `branch="main"` 只读）→ `{ ok, branch, head_oid?, read_only, files: [{ path, size, content }], proposal_draft? }`；`POST { path, content, message? }` → `{ ok, branch, new_head_oid }` |
+| | `POST /api/cases/{case_id}/branches/{branch}/preview` | `{ run_verification?: true }` → `{ ok, preview: { branch_name, main_head, branch_head, merge_base, has_conflicts, conflict_paths[], diffs: [{ path, kind, is_binary, unified_diff? }], verify_report }, report?, proposal_draft?, main_history[], default_confirmed_by, default_occurred_at }`；`preview.branch_head`、`preview.main_head` 与 `report.report_sha256`（镜像于 `preview.verify_report.report_sha256`）构成后端直出黄灯知情绑定三元组；`VerifyReport.results[]` 为 `{ spec_id, kind, status, source_rel_path?, source_sha256?, detail, context_excerpt? }`（偏移/差异细节在 `detail`） |
 | | `POST /api/cases/{case_id}/branches/{branch}/merge` | `{ expected_branch_head, expected_main_head, kind, occurred_at, corrects_commit?, subject, body?, confirmed_by?, session_ref?, acknowledge_unverified?, delete_branch? }` → `200 { ok, outcome }` / `422` / `428` |
 | | `GET /api/cases/{case_id}/timeline` | `{ ok, case_id, entries: [{ commit_oid, subject, kind, occurred_at, effective, corrected_by[], corrects_commit? }] }` |
 | | `GET /api/cases/{case_id}/export` | `{ ok, case_id, file_count, filename, markdown }` |
@@ -161,8 +161,8 @@
 | | `GET /api/sources/context` | `?rel_path=&start_line=&end_line=` → `{ ok, rel_path, sha256, encoding, start_line, end_line, total_lines, lines[] }` |
 | | `GET \| POST /api/sources/mounts` | `GET` → `{ ok, mounts: { primary, saved_mounts[], plugin_mounts[] } }`；`POST { path, alias? }` → `201 { ok, mount, mounts }` |
 | | `DELETE /api/sources/mounts/{alias}` | `{ ok, alias, removed_path, mounts }` |
-| **仓外附件** | `POST /api/attachments` / `GET /api/attachments/{id}` | 单文件/图片上传与读取（仓外轻量指针，零 base64 膨胀） |
-| | `POST /api/attachments/folders` + `/{folder_id}/files` + `/{folder_id}/finalize` | 文件夹附件创建、逐文件上传与封箱 |
+| **仓外附件** | `POST /api/attachments` / `GET /api/attachments/{id}` | 单文件/图片原始二进制上传（**文件名必传 `?filename=...`**，`X-Filename`/`Content-Disposition` 会被忽略）→ `{ id, filename, mime_type, sha256, bytes, kind, url }`；`GET` 按扩展名返回真实 `Content-Type` |
+| | `POST /api/attachments/folders` + `/{folder_id}/files` + `/{folder_id}/finalize` | 创建 `{ name }` → `{ id, name }`；逐文件上传**必传 `?rel_path=...`**（否则 `400 missing_rel_path`）；封箱 `{}` → `{ id, filename, mime_type, sha256, bytes, kind: "folder", file_count }` |
 
 ---
 
