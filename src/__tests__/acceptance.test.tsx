@@ -3,7 +3,14 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { getBrandingConfig } from '../config/branding';
+import { BASE_URL_STORAGE_KEY, getStoredBaseUrlOverride } from '../config/connection';
 import { getPolicyConfig } from '../config/policy';
+import {
+  getManagedBackendStatus,
+  isTauriDesktop,
+  pickDirectory,
+  restartManagedBackend,
+} from '../desktop/bridge';
 import {
   MIN_TEXT_CONTRAST_RATIO,
   compositeOver,
@@ -1372,5 +1379,109 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存偏好' }));
 
     expect(await screen.findByText(/将在新开对话中生效/)).toBeInTheDocument();
+  });
+
+  it('gracefully degrades desktop bridge helpers in plain web environments', async () => {
+    const win = window as unknown as Record<string, unknown>;
+    const prevTauri = win.__TAURI_INTERNALS__;
+    delete win.__TAURI_INTERNALS__;
+
+    try {
+      expect(isTauriDesktop()).toBe(false);
+      await expect(pickDirectory('选择资料目录')).resolves.toBeNull();
+      await expect(getManagedBackendStatus()).resolves.toEqual({
+        managed: false,
+        url: null,
+        pid: null,
+        bin_path: null,
+        error: null,
+      });
+      await expect(restartManagedBackend()).resolves.toEqual({
+        managed: false,
+        url: null,
+        pid: null,
+        bin_path: null,
+        error: null,
+      });
+    } finally {
+      if (prevTauri !== undefined) {
+        win.__TAURI_INTERNALS__ = prevTauri;
+      } else {
+        delete win.__TAURI_INTERNALS__;
+      }
+    }
+  });
+
+  it('connects to managed desktop dynamic port without polluting localStorage', async () => {
+    const managedUrl = 'http://127.0.0.1:45678';
+    const win = window as unknown as Record<string, unknown>;
+    const prevTauri = win.__TAURI_INTERNALS__;
+    const requestedUrls: string[] = [];
+
+    win.__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === 'get_managed_backend_status' || cmd === 'restart_managed_backend') {
+          return {
+            managed: true,
+            url: managedUrl,
+            pid: 9876,
+            bin_path: 'C:\\bin\\clinical-os.exe',
+            error: null,
+          };
+        }
+        return null;
+      }),
+    };
+
+    const baseFetch = makeBaseHealthAndProviderFetch();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      requestedUrls.push(String(input));
+      return baseFetch(input);
+    });
+
+    try {
+      render(<App />);
+      await waitFor(() => {
+        expect(requestedUrls.some((url) => url.startsWith(`${managedUrl}/api/health`))).toBe(true);
+      });
+      expect(getStoredBaseUrlOverride()).toBeNull();
+      expect(window.localStorage.getItem(BASE_URL_STORAGE_KEY)).toBeNull();
+    } finally {
+      if (prevTauri !== undefined) {
+        win.__TAURI_INTERNALS__ = prevTauri;
+      } else {
+        delete win.__TAURI_INTERNALS__;
+      }
+    }
+  });
+
+  it('renders ClinicianPrefsModal privacy notice without red-light error banner styling', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/clinician')) {
+        return jsonResponse({
+          path: '/tmp/CLINICIAN.md',
+          exists: true,
+          content: '- 简洁表达',
+          clinician_instructions_loaded: true,
+          clinician_instructions_snapshot_taken: true,
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(
+      <ClinicianPrefsModal
+        open={true}
+        baseUrl="http://127.0.0.1:3000"
+        onClose={() => undefined}
+      />,
+    );
+
+    const notice = await screen.findByText(/严禁写入任何具体患者事实/);
+    const banner = notice.closest('.infra-banner');
+    expect(banner).not.toBeNull();
+    expect(banner).not.toHaveClass('infra-banner--error');
+    expect(banner).toHaveClass('infra-banner--neutral');
   });
 });
