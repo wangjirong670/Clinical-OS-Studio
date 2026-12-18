@@ -102,6 +102,14 @@ export type AppAction =
       sessionId: string;
       records: SessionRecord[];
     }
+  | {
+      type: 'RECORD_COMPACTION';
+      threadKey: ThreadKey;
+      epoch: number;
+      foldedMessages: number;
+      keptMessages: number;
+      summary: string;
+    }
   | { type: 'RESET_THREAD_MESSAGES'; threadKey: ThreadKey };
 
 function getOrCreateThread(state: AppState, threadKey: ThreadKey): ThreadState {
@@ -622,6 +630,23 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         sessionId: action.sessionId,
         activeStream: null,
         messages: hydratedMessages,
+      }));
+    }
+
+    case 'RECORD_COMPACTION': {
+      return updateThread(state, action.threadKey, (thread) => ({
+        ...thread,
+        messages: [
+          ...thread.messages,
+          {
+            id: `${action.threadKey}-compact-${thread.messages.length}`,
+            kind: 'compaction_divider',
+            epoch: action.epoch,
+            foldedMessages: action.foldedMessages,
+            keptMessages: action.keptMessages,
+            summary: action.summary,
+          },
+        ],
       }));
     }
 

@@ -2,6 +2,7 @@ import { AlertTriangle, FileCheck2, PanelLeftOpen } from 'lucide-react';
 import { useState } from 'react';
 import { useActiveThread } from '../../state/store';
 import { ChatStream } from '../chat';
+import { Composer } from '../composer';
 import { BranchSwitcher } from './BranchSwitcher';
 import { ConnectionCard } from './ConnectionCard';
 import { LeftSidebar } from './LeftSidebar';
@@ -186,8 +187,23 @@ export function AppShell() {
           mainHistoryCount={ws.activeCaseDetail?.main_history.length ?? 0}
         />
 
-        {/* Clean bottom anchor area reserved for S5 Composer */}
-        <div data-slot="composer-anchor" className="shrink-0 px-6 pb-4" />
+        <div data-slot="composer-anchor" className="shrink-0 px-6 pb-4 pt-1">
+          <Composer
+            baseUrl={ws.baseUrl}
+            activeCaseId={ws.activeCaseId}
+            activeBranch={ws.activeBranch}
+            modelName={ws.health?.model_display_name || ws.health?.model}
+            contextWindowTokens={
+              ws.providerConfig?.context_window_tokens ?? ws.health?.context_window_tokens
+            }
+            autoCompactPercent={
+              ws.providerConfig?.auto_compact_percent ?? ws.health?.auto_compact_percent ?? 80
+            }
+            disabledReadOnly={ws.isReadOnlyNoKey}
+            onEnsureWorkBranch={ws.ensureWorkBranchForSend}
+            onSessionRegistered={ws.registerSessionId}
+          />
+        </div>
       </main>
 
       <RightDrawer

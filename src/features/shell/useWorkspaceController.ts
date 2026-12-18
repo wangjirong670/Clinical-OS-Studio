@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { persistBaseUrl, resolveBaseUrl } from '../../config/connection';
 import { makeDraftBranchName, pickDefaultWorkBranch } from '../../state/branching';
-import { useAppDispatch } from '../../state/store';
+import { useAppDispatch, useAppState } from '../../state/store';
 import { makeCaseThreadKey, makeUnassignedThreadKey } from '../../state/types';
 import { createBranch, createCase, getCase, listCases } from '../../transport/cases';
 import { ApiError, checkHealth } from '../../transport/client';
-import { getSession, listSessions } from '../../transport/sessions';
+import { getSession, listSessions, restoreSession } from '../../transport/sessions';
 import { getProviderConfig } from '../../transport/sources';
 import type {
+  BranchInfo,
   CaseDetail,
   CaseSummary,
   HealthResponse,
@@ -44,6 +45,9 @@ function getSessionCacheKey(sessionId: string, caseId?: string, branch?: string)
 
 export function useWorkspaceController() {
   const dispatch = useAppDispatch();
+  const appState = useAppState();
+  const threadsRef = useRef(appState.threads);
+  threadsRef.current = appState.threads;
 
   const [baseUrl, setBaseUrl] = useState<string>(() => resolveBaseUrl());
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
@@ -290,12 +294,64 @@ export function useWorkspaceController() {
     setHasMultipleWorkBranches(false);
     setBranchSessions([]);
     setWorkspaceError(null);
+    const key = makeUnassignedThreadKey(null);
+    const existing = threadsRef.current[key];
+    if (existing && !existing.activeStream && (existing.messages.length > 0 || existing.sessionId)) {
+      dispatch({ type: 'RESET_THREAD_MESSAGES', threadKey: key });
+    }
     dispatch({
       type: 'SET_ACTIVE_THREAD',
-      threadKey: makeUnassignedThreadKey(null),
+      threadKey: key,
       sessionId: null,
     });
   }, [dispatch]);
+
+  const ensureWorkBranchForSend = useCallback(
+    async (
+      caseId: string,
+    ): Promise<{ branch: BranchInfo; threadKey: string }> => {
+      const branchName = makeDraftBranchName();
+      const created = await createBranch(caseId, branchName, baseUrl);
+      const threadKey = makeCaseThreadKey(caseId, created.name, null);
+
+      setActiveBranch(created.name);
+      setBranchSessions([]);
+      setActiveCaseDetail((prev) => {
+        if (!prev || prev.case_id !== caseId) return prev;
+        const nextBranches = [
+          ...prev.branches.filter((b) => b.name !== created.name),
+          created,
+        ];
+        const picked = pickDefaultWorkBranch(nextBranches);
+        setHasMultipleWorkBranches(picked.hasMultipleWorkBranches);
+        return { ...prev, branches: nextBranches };
+      });
+
+      dispatch({ type: 'SET_ACTIVE_THREAD', threadKey, sessionId: null });
+      dispatch({
+        type: 'SET_THREAD_BRANCH_HEAD',
+        threadKey,
+        branchHead: created.head_oid,
+      });
+
+      return { branch: created, threadKey };
+    },
+    [baseUrl, dispatch],
+  );
+
+  const registerSessionId = useCallback(
+    (sessionId: string, scope?: { caseId: string; branch: string }) => {
+      if (!sessionId) return;
+      if (scope) {
+        if (activeCaseId === scope.caseId && activeBranch === scope.branch) {
+          setBranchSessions((prev) => (prev.includes(sessionId) ? prev : [sessionId, ...prev]));
+        }
+      } else {
+        setUnassignedSessions((prev) => (prev.includes(sessionId) ? prev : [sessionId, ...prev]));
+      }
+    },
+    [activeBranch, activeCaseId],
+  );
 
   const selectSession = useCallback(
     async (sessionId: string, scope?: { caseId: string; branch: string }) => {
@@ -322,18 +378,29 @@ export function useWorkspaceController() {
 
       dispatch({ type: 'SET_ACTIVE_THREAD', threadKey, sessionId });
 
+      // Preserve live streaming messages if this thread is already streaming
+      if (threadsRef.current[threadKey]?.activeStream) {
+        return;
+      }
+
       try {
-        const detail = await getSession(sessionId, apiScope, baseUrl);
+        const [detail, restored] = await Promise.all([
+          getSession(sessionId, apiScope, baseUrl),
+          restoreSession(sessionId, apiScope, baseUrl).catch(() => null),
+        ]);
         if (seq !== sessionSeqRef.current) return;
+
+        const records =
+          restored && restored.records.length > 0 ? restored.records : detail.records;
 
         dispatch({
           type: 'HYDRATE_RESTORED_SESSION',
           threadKey,
           sessionId,
-          records: detail.records,
+          records,
         });
 
-        const summary = summarizeRecords(detail.records);
+        const summary = summarizeRecords(records);
         if (summary) {
           const cacheKey = getSessionCacheKey(sessionId, scope?.caseId, scope?.branch);
           setSessionSummaries((prev) => ({ ...prev, [cacheKey]: summary }));
@@ -375,6 +442,8 @@ export function useWorkspaceController() {
     selectBranch,
     createNewCase,
     createNewWorkBranch,
+    ensureWorkBranchForSend,
+    registerSessionId,
     startNewUnassignedSession,
     selectSession,
     getSessionSummary: (sessionId: string, caseId?: string, branch?: string) =>
