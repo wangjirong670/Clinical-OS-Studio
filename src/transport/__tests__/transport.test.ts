@@ -2,10 +2,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, checkHealth } from '../client';
 import {
   deleteBranch,
+  exportCaseMain,
   getBranchFiles,
+  getCaseTimeline,
   mergeBranch,
   previewBranch,
 } from '../cases';
+import {
+  addSourceMount,
+  getSourceContext,
+  listSourceMounts,
+  removeSourceMount,
+} from '../sources';
+import {
+  getClinicianInstructions,
+  getDoctorReport,
+  probeProviderModels,
+  reloadMcp,
+  updateClinicianInstructions,
+  updateProviderConfig,
+} from '../system';
 import { resetSession, streamChat } from '../chat';
 import { getSession, listSessions, restoreSession } from '../sessions';
 import {
@@ -472,5 +488,291 @@ describe('attachments query construction', () => {
     expect(fetchMock.mock.calls[3]?.[0]).toBe(
       `${BASE}/api/attachments/folders/dir-123/finalize`,
     );
+  });
+});
+
+describe('M2 archive, source mount & system REST clients', () => {
+  it('calls timeline and export endpoints accurately', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          case_id: 'case-1',
+          entries: [
+            {
+              commit_oid: 'aaa111',
+              subject: '初诊记录',
+              kind: 'visit',
+              occurred_at: '2026-12-01T09:00:00Z',
+              effective: false,
+              corrected_by: ['bbb222'],
+              corrects_commit: null,
+            },
+            {
+              commit_oid: 'bbb222',
+              subject: '更正诊断',
+              kind: 'correction',
+              occurred_at: '2026-12-02T09:00:00Z',
+              effective: true,
+              corrected_by: [],
+              corrects_commit: 'aaa111',
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const timeline = await getCaseTimeline('case-1', BASE);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/cases/case-1/timeline`);
+    expect(timeline.entries[0]?.corrected_by).toEqual(['bbb222']);
+    expect(timeline.entries[1]?.corrects_commit).toBe('aaa111');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          case_id: 'case-1',
+          file_count: 2,
+          filename: 'case-1-main.md',
+          markdown: '# 正式病历\n',
+        }),
+        { status: 200 },
+      ),
+    );
+    const exported = await exportCaseMain('case-1', BASE);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/cases/case-1/export`);
+    expect(exported.file_count).toBe(2);
+    expect(exported.filename).toBe('case-1-main.md');
+  });
+
+  it('calls source context and mount management endpoints with real overview schema', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    const overview = {
+      primary: null,
+      saved_mounts: [{ alias: 'guide', path: '/data/guide', available: true, file_count: 3 }],
+      plugin_mounts: [],
+    };
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          rel_path: 'guide/osteo.md',
+          sha256: 'abc',
+          encoding: 'utf-8',
+          total_lines: 42,
+          start_line: 10,
+          end_line: 12,
+          lines: [
+            { line_number: 10, text: 'line ten' },
+            { line_number: 11, text: 'line eleven' },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const ctx = await getSourceContext(
+      { relPath: 'guide/osteo.md', startLine: 10, endLine: 12 },
+      BASE,
+    );
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `${BASE}/api/sources/context?rel_path=guide%2Fosteo.md&start_line=10&end_line=12`,
+    );
+    expect(ctx.lines[0]).toEqual({ line_number: 10, text: 'line ten' });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true, mounts: overview }), { status: 200 }),
+    );
+    await listSourceMounts(BASE);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/sources/mounts`);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          mount: overview.saved_mounts[0],
+          mounts: overview,
+        }),
+        { status: 201 },
+      ),
+    );
+    const added = await addSourceMount({ path: '/data/guide', alias: 'guide' }, BASE);
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(`${BASE}/api/sources/mounts`);
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('POST');
+    expect(added.mounts.saved_mounts).toHaveLength(1);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          alias: 'guide',
+          removed_path: '/data/guide',
+          mounts: { primary: null, saved_mounts: [], plugin_mounts: [] },
+        }),
+        { status: 200 },
+      ),
+    );
+    const removed = await removeSourceMount('guide/sub', BASE);
+    expect(fetchMock.mock.calls[3]?.[0]).toBe(`${BASE}/api/sources/mounts/guide%2Fsub`);
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('DELETE');
+    expect(removed.removed_path).toBe('/data/guide');
+  });
+
+  it('calls provider, clinician (PUT), doctor, and mcp reload endpoints accurately', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          reachable: true,
+          models: [
+            {
+              id: 'claude-test',
+              display_name: 'Claude Test',
+              context_window: 200000,
+              max_output_tokens: 8192,
+              input_modalities: ['text', 'image'],
+              output_modalities: ['text'],
+            },
+          ],
+          matched_model: null,
+          error: null,
+        }),
+        { status: 200 },
+      ),
+    );
+    const probe = await probeProviderModels(
+      {
+        provider: 'anthropic-messages',
+        base_url: 'https://api.anthropic.com',
+        api_key: 'sk-test',
+      },
+      BASE,
+    );
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/provider/probe`);
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(probe.reachable).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          has_api_key: true,
+          api_key_source: 'override',
+          api_key_env: 'ANTHROPIC_API_KEY',
+          config_source: 'SavedConfig',
+          provider: 'anthropic-messages',
+          base_url: 'https://api.anthropic.com',
+          model: 'claude-test',
+          model_display_name: 'Claude Test',
+          context_window_tokens: 200000,
+          max_tokens: 8192,
+          auto_compact_percent: 80,
+          input_modalities: ['text', 'image'],
+          persisted: true,
+          model_profiles: [],
+        }),
+        { status: 200 },
+      ),
+    );
+    const cfg = await updateProviderConfig(
+      {
+        provider: 'anthropic-messages',
+        base_url: 'https://api.anthropic.com',
+        model: 'claude-test',
+        max_tokens: 8192,
+        auto_compact_percent: 80,
+        input_modalities: ['text', 'image'],
+      },
+      BASE,
+    );
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/provider/config`);
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
+    expect(cfg.provider).toBe('anthropic-messages');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          path: '/data/CLINICIAN.md',
+          exists: true,
+          content: '# 偏好',
+          clinician_instructions_loaded: true,
+          clinician_instructions_snapshot_taken: false,
+        }),
+        { status: 200 },
+      ),
+    );
+    const clinician = await getClinicianInstructions(
+      { caseId: 'c1', branch: 'work/b1', sessionId: 's1' },
+      BASE,
+    );
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(
+      `${BASE}/api/clinician?case_id=c1&branch=work%2Fb1&session_id=s1`,
+    );
+    expect(clinician.content).toBe('# 偏好');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          path: '/data/CLINICIAN.md',
+          exists: true,
+          cleared: false,
+          bytes: 12,
+          requires_new_session: true,
+        }),
+        { status: 200 },
+      ),
+    );
+    const saved = await updateClinicianInstructions('# 新偏好', BASE);
+    expect(fetchMock.mock.calls[3]?.[0]).toBe(`${BASE}/api/clinician`);
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('PUT');
+    expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({
+      content: '# 新偏好',
+    });
+    expect(saved.requires_new_session).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          provider: {
+            provider: 'mock',
+            model: 'mock',
+            base_url: 'http://127.0.0.1:3000',
+            config_source: 'Explicit',
+            has_api_key: true,
+            api_key_source: 'mock',
+            probe: { reachable: true, models: [] },
+          },
+          sources: { primary: null, saved_mounts: [], plugin_mounts: [] },
+          plugins: { plugin_count: 0, skill_count: 0, diagnostics: [] },
+          clinician: {
+            path: null,
+            exists: false,
+            clinician_instructions_loaded: false,
+            clinician_instructions_snapshot_taken: false,
+          },
+          cases: { cases: [] },
+        }),
+        { status: 200 },
+      ),
+    );
+    const doctor = await getDoctorReport({ caseId: 'c1' }, BASE);
+    expect(fetchMock.mock.calls[4]?.[0]).toBe(`${BASE}/api/doctor?case_id=c1`);
+    expect(doctor.provider.provider).toBe('mock');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          mcp: { initialized: true, servers: [], diagnostics: [] },
+        }),
+        { status: 200 },
+      ),
+    );
+    const mcp = await reloadMcp(BASE);
+    expect(fetchMock.mock.calls[5]?.[0]).toBe(`${BASE}/api/mcp/reload`);
+    expect(fetchMock.mock.calls[5]?.[1]?.method).toBe('POST');
+    expect(mcp.mcp.initialized).toBe(true);
   });
 });

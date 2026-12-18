@@ -1,9 +1,17 @@
-:root {
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
   /* Paper neutral light palette */
   --bg-canvas: #F6F6F5;
   --bg-surface: #FAFAFA;
   --bg-sidebar: #F3F2F0;
   --bg-elevated: #FFFFFF;
+  --bg-modal: #FFFFFF;
+  --bg-input: #FFFFFF;
+  --bg-code: #EFEEEB;
+  --bg-code-inline: rgba(24, 23, 21, 0.06);
+  --bg-highlight: rgba(138, 79, 0, 0.14);
   --surface-composer: #FFFFFF;
   --bg-selection: rgba(24, 23, 21, 0.06);
   --bg-hover: rgba(24, 23, 21, 0.04);
@@ -12,11 +20,14 @@
   --ink-primary: #181715;
   --ink-secondary: #57534E;
   --ink-muted: #6B6661;
+  --ink-on-accent: #FFFFFF;
   --border-hairline: rgba(24, 23, 21, 0.09);
   --border-subtle: rgba(24, 23, 21, 0.06);
-  --bg-scrim: rgba(24, 23, 21, 0.18);
+  --border-strong: rgba(24, 23, 21, 0.18);
+  --bg-scrim: rgba(24, 23, 21, 0.24);
   --shadow-composer: 0 2px 12px rgba(24, 23, 21, 0.06), 0 1px 2px rgba(24, 23, 21, 0.04);
   --shadow-popover: 0 10px 28px rgba(24, 23, 21, 0.09), 0 2px 6px rgba(24, 23, 21, 0.05);
+  --shadow-modal: 0 20px 56px rgba(24, 23, 21, 0.14), 0 4px 12px rgba(24, 23, 21, 0.08);
 
   /* Clinical 3-lights + red correction (ONLY strong semantic colors) */
   --color-pass: #166534;
@@ -31,6 +42,7 @@
   --color-correction: #B91C1C;
   --color-pure: #57534E;
   --color-pure-bg: rgba(87, 83, 78, 0.08);
+  --color-pure-border: rgba(87, 83, 78, 0.22);
 
   /* Paper diff surfaces */
   --diff-surface: #FFFFFF;
@@ -55,6 +67,93 @@
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
-  --sidebar-width: 220px;
+  --sidebar-width: 224px;
+  --topbar-height: 48px;
   --reader-max-width: 740px;
+
+  /* Density defaults (comfortable) */
+  --space-card-pad: 16px;
+  --space-row-gap: 10px;
+  --space-section-gap: 16px;
+  --space-drawer-pad: 20px;
+  --space-sidebar-row-y: 7px;
+  --space-chat-turn-gap: 28px;
+  --space-composer-pad-y: 12px;
+  --space-composer-pad-x: 14px;
+  --space-modal-pad: 16px;
+  --font-size-ui: 14px;
+  --font-size-sidebar: 12.5px;
+  --line-height-ui: 1.68;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Dark reading room low-glare charcoal paper palette */
+  --bg-canvas: #18191B;
+  --bg-surface: #1D1F22;
+  --bg-sidebar: #151618;
+  --bg-elevated: #222428;
+  --bg-modal: #202226;
+  --bg-input: #1A1C1F;
+  --bg-code: #141517;
+  --bg-code-inline: rgba(230, 228, 223, 0.1);
+  --bg-highlight: rgba(242, 190, 92, 0.18);
+  --surface-composer: #222428;
+  --bg-selection: rgba(230, 228, 223, 0.12);
+  --bg-hover: rgba(230, 228, 223, 0.06);
+
+  /* Soft ink & hairline borders */
+  --ink-primary: #E6E4DF;
+  --ink-secondary: #B4B0A8;
+  --ink-muted: #9A968E;
+  --ink-on-accent: #18191B;
+  --border-hairline: rgba(230, 228, 223, 0.1);
+  --border-subtle: rgba(230, 228, 223, 0.06);
+  --border-strong: rgba(230, 228, 223, 0.22);
+  --bg-scrim: rgba(0, 0, 0, 0.56);
+  --shadow-composer: 0 2px 14px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.58), 0 4px 16px rgba(0, 0, 0, 0.38);
+
+  /* Clinical 3-lights + red correction tuned for WCAG >= 4.5:1 on dark canvas & tinted chips */
+  --color-pass: #6EE7A0;
+  --color-pass-bg: rgba(110, 231, 160, 0.14);
+  --color-pass-border: rgba(110, 231, 160, 0.32);
+  --color-unverified: #F2BE5C;
+  --color-unverified-bg: rgba(242, 190, 92, 0.14);
+  --color-unverified-border: rgba(242, 190, 92, 0.34);
+  --color-fail: #F88888;
+  --color-fail-bg: rgba(248, 136, 136, 0.14);
+  --color-fail-border: rgba(248, 136, 136, 0.34);
+  --color-correction: #F88888;
+  --color-pure: #B8B4AC;
+  --color-pure-bg: rgba(184, 180, 172, 0.14);
+  --color-pure-border: rgba(184, 180, 172, 0.3);
+
+  /* Dark reading room diff surfaces */
+  --diff-surface: #1D1F22;
+  --diff-add-bg: rgba(110, 231, 160, 0.12);
+  --diff-add-gutter: rgba(110, 231, 160, 0.2);
+  --diff-del-bg: rgba(248, 136, 136, 0.12);
+  --diff-del-gutter: rgba(248, 136, 136, 0.2);
+  --diff-hunk-bg: rgba(230, 228, 223, 0.05);
+  --diff-anchor-bg: rgba(110, 231, 160, 0.18);
+}
+
+[data-density="compact"] {
+  --sidebar-width: 196px;
+  --topbar-height: 40px;
+  --space-card-pad: 10px;
+  --space-row-gap: 6px;
+  --space-section-gap: 10px;
+  --space-drawer-pad: 12px;
+  --space-sidebar-row-y: 3px;
+  --space-chat-turn-gap: 14px;
+  --space-composer-pad-y: 7px;
+  --space-composer-pad-x: 11px;
+  --space-modal-pad: 11px;
+  --font-size-ui: 13px;
+  --font-size-sidebar: 11.5px;
+  --line-height-ui: 1.48;
 }

@@ -1,3 +1,8 @@
+export type ThemePreference = 'light' | 'dark' | 'system';
+export type ResolvedTheme = 'light' | 'dark';
+
+export const THEME_STORAGE_KEY = 'clinical_os_studio.theme';
+
 export interface SemanticPalette {
   background: string;
   pass: string;
@@ -34,7 +39,7 @@ export interface RuntimePaletteEnforcementResult extends PaletteValidationResult
 export const MIN_TEXT_CONTRAST_RATIO = 4.5;
 export const MIN_SIGNAL_HUE_DISTANCE = 25;
 
-export const DEFAULT_SEMANTIC_PALETTE: SemanticPalette = {
+export const DEFAULT_LIGHT_SEMANTIC_PALETTE: SemanticPalette = {
   background: '#F6F6F5',
   pass: '#166534',
   unverified: '#8A4F00',
@@ -46,6 +51,25 @@ export const DEFAULT_SEMANTIC_PALETTE: SemanticPalette = {
   pureClinicalBg: 'rgba(87, 83, 78, 0.08)',
 };
 
+export const DEFAULT_DARK_SEMANTIC_PALETTE: SemanticPalette = {
+  background: '#18191B',
+  pass: '#6EE7A0',
+  unverified: '#F2BE5C',
+  fail: '#F88888',
+  pureClinical: '#B8B4AC',
+  passBg: 'rgba(110, 231, 160, 0.14)',
+  unverifiedBg: 'rgba(242, 190, 92, 0.14)',
+  failBg: 'rgba(248, 136, 136, 0.14)',
+  pureClinicalBg: 'rgba(184, 180, 172, 0.14)',
+};
+
+/** Backwards-compatible alias for light mode defaults. */
+export const DEFAULT_SEMANTIC_PALETTE: SemanticPalette = DEFAULT_LIGHT_SEMANTIC_PALETTE;
+
+export function getDefaultSemanticPalette(theme: ResolvedTheme = 'light'): SemanticPalette {
+  return theme === 'dark' ? DEFAULT_DARK_SEMANTIC_PALETTE : DEFAULT_LIGHT_SEMANTIC_PALETTE;
+}
+
 interface Rgb {
   r: number;
   g: number;
@@ -54,6 +78,79 @@ interface Rgb {
 
 interface Rgba extends Rgb {
   a: number;
+}
+
+function getSafeStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isThemePreference(value: unknown): value is ThemePreference {
+  return value === 'light' || value === 'dark' || value === 'system';
+}
+
+export function getThemePreference(): ThemePreference {
+  const storage = getSafeStorage();
+  const raw = storage?.getItem(THEME_STORAGE_KEY);
+  return isThemePreference(raw) ? raw : 'light';
+}
+
+export function resolveTheme(pref: ThemePreference = getThemePreference()): ResolvedTheme {
+  if (pref === 'light' || pref === 'dark') {
+    return pref;
+  }
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    try {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  }
+  return 'light';
+}
+
+export function setThemePreference(
+  pref: ThemePreference,
+  root?: HTMLElement,
+): ThemePreference {
+  const normalized: ThemePreference = isThemePreference(pref) ? pref : 'light';
+  const storage = getSafeStorage();
+  storage?.setItem(THEME_STORAGE_KEY, normalized);
+  applyThemeTokens(undefined, normalized, root);
+  return normalized;
+}
+
+export function watchSystemTheme(onChange: (resolved: ResolvedTheme) => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  let mql: MediaQueryList;
+  try {
+    mql = window.matchMedia('(prefers-color-scheme: dark)');
+  } catch {
+    return () => {};
+  }
+
+  const handler = (event: MediaQueryListEvent) => {
+    onChange(event.matches ? 'dark' : 'light');
+  };
+
+  if (typeof mql.addEventListener === 'function') {
+    mql.addEventListener('change', handler);
+    return () => mql.removeEventListener('change', handler);
+  }
+  // Legacy fallback
+  if (typeof mql.addListener === 'function') {
+    mql.addListener(handler);
+    return () => mql.removeListener(handler);
+  }
+  return () => {};
 }
 
 export function parseHexColor(hex: string): Rgb | null {
@@ -199,8 +296,8 @@ export function circularHueDistance(hueA: number, hueB: number): number {
 }
 
 /**
- * Enforces minimum WCAG 4.5:1 text contrast on paper background and
- * hue distinguishability among PASS / UNVERIFIED / FAIL semantic colors.
+ * Enforces minimum WCAG 4.5:1 text contrast on both canvas background and composited
+ * tinted background chips, plus hue distinguishability among PASS / UNVERIFIED / FAIL colors.
  */
 export function validateSemanticPalette(palette: SemanticPalette): PaletteValidationResult {
   const errors: string[] = [];
@@ -312,6 +409,23 @@ export function validateSemanticPalette(palette: SemanticPalette): PaletteValida
   };
 }
 
+export function validateThemeContrast(
+  palette: SemanticPalette,
+): PaletteValidationResult {
+  return validateSemanticPalette(palette);
+}
+
+export function assertThemeContrast(
+  palette: SemanticPalette,
+  label = 'theme',
+): PaletteValidationResult {
+  const result = validateSemanticPalette(palette);
+  if (!result.valid) {
+    throw new Error(`WCAG contrast lock failed for ${label}: ${result.errors.join('; ')}`);
+  }
+  return result;
+}
+
 const CSS_VAR_MAP: Array<[keyof SemanticPalette, string]> = [
   ['background', '--bg-canvas'],
   ['pass', '--color-pass'],
@@ -325,18 +439,24 @@ const CSS_VAR_MAP: Array<[keyof SemanticPalette, string]> = [
 ];
 
 /**
- * Runtime safety lock for Layer 1 white-label themes.
+ * Runtime safety lock for Layer 1 white-label themes across both light and dark modes.
  * Reads computed semantic CSS tokens from root (defaults to document.documentElement),
  * verifies WCAG 4.5:1 contrast on both canvas and tinted chip surfaces plus hue separation,
- * and restores safe default tokens if any check fails.
+ * and restores safe default tokens for the resolved theme if any check fails.
  */
 export function enforceRuntimeSemanticPalette(
   root?: HTMLElement,
+  resolvedTheme?: ResolvedTheme,
 ): RuntimePaletteEnforcementResult {
   const target =
     root ?? (typeof document !== 'undefined' ? document.documentElement : undefined);
+  const attrTheme = target?.getAttribute('data-theme');
+  const activeTheme: ResolvedTheme =
+    resolvedTheme ?? (attrTheme === 'dark' ? 'dark' : 'light');
+  const defaults = getDefaultSemanticPalette(activeTheme);
+
   if (!target || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
-    const base = validateSemanticPalette(DEFAULT_SEMANTIC_PALETTE);
+    const base = validateSemanticPalette(defaults);
     return { ...base, restored: [] };
   }
 
@@ -349,15 +469,15 @@ export function enforceRuntimeSemanticPalette(
   };
 
   const palette: SemanticPalette = {
-    background: readVar('--bg-canvas', DEFAULT_SEMANTIC_PALETTE.background),
-    pass: readVar('--color-pass', DEFAULT_SEMANTIC_PALETTE.pass),
-    unverified: readVar('--color-unverified', DEFAULT_SEMANTIC_PALETTE.unverified),
-    fail: readVar('--color-fail', DEFAULT_SEMANTIC_PALETTE.fail),
-    pureClinical: readVar('--color-pure', DEFAULT_SEMANTIC_PALETTE.pureClinical),
-    passBg: readVar('--color-pass-bg', DEFAULT_SEMANTIC_PALETTE.passBg!),
-    unverifiedBg: readVar('--color-unverified-bg', DEFAULT_SEMANTIC_PALETTE.unverifiedBg!),
-    failBg: readVar('--color-fail-bg', DEFAULT_SEMANTIC_PALETTE.failBg!),
-    pureClinicalBg: readVar('--color-pure-bg', DEFAULT_SEMANTIC_PALETTE.pureClinicalBg!),
+    background: readVar('--bg-canvas', defaults.background),
+    pass: readVar('--color-pass', defaults.pass),
+    unverified: readVar('--color-unverified', defaults.unverified),
+    fail: readVar('--color-fail', defaults.fail),
+    pureClinical: readVar('--color-pure', defaults.pureClinical),
+    passBg: readVar('--color-pass-bg', defaults.passBg!),
+    unverifiedBg: readVar('--color-unverified-bg', defaults.unverifiedBg!),
+    failBg: readVar('--color-fail-bg', defaults.failBg!),
+    pureClinicalBg: readVar('--color-pure-bg', defaults.pureClinicalBg!),
   };
 
   const result = validateSemanticPalette(palette);
@@ -368,16 +488,49 @@ export function enforceRuntimeSemanticPalette(
   const restored: Array<keyof SemanticPalette> = [];
   for (const [key, cssVar] of CSS_VAR_MAP) {
     if (key === 'background') continue;
-    const fallback = DEFAULT_SEMANTIC_PALETTE[key];
+    const fallback = defaults[key];
     if (fallback !== undefined && palette[key] !== fallback) {
       target.style.setProperty(cssVar, fallback);
       restored.push(key);
     }
   }
   if (!parseHexColor(palette.background)) {
-    target.style.setProperty('--bg-canvas', DEFAULT_SEMANTIC_PALETTE.background);
+    target.style.setProperty('--bg-canvas', defaults.background);
     restored.push('background');
   }
 
   return { ...result, restored };
+}
+
+/**
+ * Applies theme mode attribute (data-theme="light" | "dark") and optional semantic
+ * token overrides onto root (defaults to document.documentElement), then enforces
+ * the WCAG 4.5:1 dual-mode safety lock.
+ */
+export function applyThemeTokens(
+  overrides?: Partial<SemanticPalette>,
+  pref: ThemePreference = getThemePreference(),
+  root?: HTMLElement,
+): RuntimePaletteEnforcementResult {
+  const target =
+    root ?? (typeof document !== 'undefined' ? document.documentElement : undefined);
+  const resolved = resolveTheme(pref);
+
+  if (target) {
+    target.setAttribute('data-theme', resolved);
+    // Clear stale inline semantic vars when switching modes unless explicitly overridden.
+    for (const [, cssVar] of CSS_VAR_MAP) {
+      target.style.removeProperty(cssVar);
+    }
+    if (overrides) {
+      for (const [key, cssVar] of CSS_VAR_MAP) {
+        const value = overrides[key];
+        if (typeof value === 'string' && value.trim().length > 0) {
+          target.style.setProperty(cssVar, value.trim());
+        }
+      }
+    }
+  }
+
+  return enforceRuntimeSemanticPalette(target, resolved);
 }

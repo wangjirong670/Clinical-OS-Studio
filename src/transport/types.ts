@@ -1,10 +1,11 @@
+export type ProviderKind = 'openai-chat' | 'openai-responses' | 'anthropic-messages' | 'mock';
 export type OverallVerificationStatus = 'PASS' | 'UNVERIFIED' | 'FAIL';
 export type CheckStatus = 'PASS' | 'UNVERIFIED' | 'FAIL';
 export type ClinicalKind = 'visit' | 'estimate-change' | 'correction';
 
 export interface HealthResponse {
   ok: boolean;
-  provider: string;
+  provider: ProviderKind;
   model: string;
   base_url: string;
   model_display_name?: string | null;
@@ -25,8 +26,30 @@ export interface PluginInfo {
 
 export interface McpServerSummary {
   name: string;
-  status?: string;
-  [key: string]: unknown;
+  source: string;
+  transport: string;
+  status: string;
+  error?: string | null;
+  tools: string[];
+  read_only: boolean;
+}
+
+export interface McpDiagnosticItem {
+  path: string;
+  source: string;
+  server: string | null;
+  message: string;
+}
+
+export interface McpSummary {
+  initialized: boolean;
+  servers: McpServerSummary[];
+  diagnostics: McpDiagnosticItem[];
+}
+
+export interface ReloadMcpResponse {
+  ok: true;
+  mcp: McpSummary;
 }
 
 export interface WorkspaceStatus {
@@ -35,7 +58,7 @@ export interface WorkspaceStatus {
   source_dir: string | null;
   source_file_count: number;
   os_user: string;
-  provider: string;
+  provider: ProviderKind;
   model: string;
   base_url: string;
   context_window_tokens?: number | null;
@@ -45,21 +68,127 @@ export interface WorkspaceStatus {
   mcp_servers?: McpServerSummary[];
 }
 
+export interface ModelProfileStatus {
+  name: string;
+  provider: ProviderKind;
+  model: string;
+  api_key_env: string;
+  key_ready: boolean;
+}
+
 export interface ProviderConfig {
   has_api_key: boolean;
   api_key_source: string;
-  api_key_env?: string;
-  config_source?: string;
-  provider: string;
+  api_key_env: string;
+  config_source: string;
+  provider: ProviderKind;
   base_url: string;
   model: string;
   model_display_name: string | null;
   context_window_tokens: number | null;
-  max_tokens: number | null;
+  max_tokens: number;
   auto_compact_percent: number;
   input_modalities: string[];
   persisted: boolean;
-  model_profiles: Array<Record<string, unknown>>;
+  model_profiles: ModelProfileStatus[];
+}
+
+export type ProviderConfigView = ProviderConfig;
+
+export interface ModelMetadata {
+  id: string;
+  display_name?: string | null;
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+  input_modalities: string[];
+  output_modalities: string[];
+}
+
+export interface ProviderProbeInput {
+  provider: ProviderKind;
+  base_url: string;
+  api_key_env?: string;
+  api_key?: string;
+  model?: string;
+}
+
+export interface ProviderProbeResult {
+  reachable: boolean;
+  models: ModelMetadata[];
+  matched_model?: ModelMetadata | null;
+  error?: string | null;
+}
+
+export interface UpdateProviderConfigInput {
+  provider: ProviderKind;
+  base_url: string;
+  model: string;
+  model_display_name?: string;
+  api_key_env?: string;
+  api_key?: string;
+  context_window_tokens?: number;
+  max_tokens: number;
+  auto_compact_percent: number;
+  input_modalities: string[];
+}
+
+export interface ClinicianInstructionsView {
+  path: string | null;
+  exists: boolean;
+  content: string | null;
+  read_error?: string;
+  clinician_instructions_loaded: boolean;
+  clinician_instructions_snapshot_taken: boolean;
+}
+
+export interface UpdateClinicianInstructionsResult {
+  ok: true;
+  path: string;
+  exists: boolean;
+  cleared: boolean;
+  bytes: number;
+  requires_new_session: boolean;
+}
+
+export interface DoctorProviderSection {
+  provider: ProviderKind;
+  model: string;
+  base_url: string;
+  config_source: string;
+  has_api_key: boolean;
+  api_key_source: string;
+  probe: ProviderProbeResult;
+}
+
+export interface DoctorPluginDiagnostic {
+  path?: string | null;
+  message: string;
+}
+
+export interface DoctorPluginsSection {
+  plugin_count: number;
+  skill_count: number;
+  diagnostics: DoctorPluginDiagnostic[];
+}
+
+export interface DoctorClinicianSection {
+  path: string | null;
+  exists: boolean;
+  clinician_instructions_loaded: boolean;
+  clinician_instructions_snapshot_taken: boolean;
+}
+
+export interface DoctorCasesSection {
+  cases: CaseSummary[];
+  error?: string | null;
+}
+
+export interface DoctorReport {
+  provider: DoctorProviderSection;
+  sources: SourceMountsOverview;
+  plugins: DoctorPluginsSection;
+  clinician: DoctorClinicianSection;
+  cases: DoctorCasesSection;
 }
 
 export interface BranchInfo {
@@ -121,6 +250,30 @@ export interface MainHistoryEntry {
 export interface CaseDetail extends CaseSummary {
   main_files: MainFileRef[];
   main_history: MainHistoryEntry[];
+}
+
+export interface TimelineEntry {
+  commit_oid: string;
+  subject: string;
+  kind: ClinicalKind;
+  occurred_at: string;
+  effective: boolean;
+  corrected_by: string[];
+  corrects_commit: string | null;
+}
+
+export interface CaseTimelineResponse {
+  ok: true;
+  case_id: string;
+  entries: TimelineEntry[];
+}
+
+export interface ExportCaseResponse {
+  ok: true;
+  case_id: string;
+  file_count: number;
+  filename: string;
+  markdown: string;
 }
 
 export interface BranchFile {
@@ -459,20 +612,59 @@ export interface SourcesResponse {
   files: SourceFileInfo[];
 }
 
+export interface SourceContextLine {
+  line_number: number;
+  text: string;
+}
+
+export interface SourceContextResponse {
+  ok: true;
+  rel_path: string;
+  sha256: string;
+  encoding: string;
+  total_lines: number;
+  start_line: number;
+  end_line: number;
+  lines: SourceContextLine[];
+}
+
 export interface MountEntry {
   alias: string;
   available: boolean;
   file_count: number;
   path: string;
+  error?: string | null;
+}
+
+export type SourceMountRecord = MountEntry;
+
+export interface SourceMountsOverview {
+  primary: SourceMountRecord | null;
+  saved_mounts: SourceMountRecord[];
+  plugin_mounts: SourceMountRecord[];
 }
 
 export interface MountsResponse {
   ok: boolean;
-  mounts: {
-    primary: MountEntry | null;
-    saved_mounts: MountEntry[];
-    plugin_mounts: MountEntry[];
-  };
+  mounts: SourceMountsOverview;
+}
+
+export interface AddSourceMountInput {
+  path: string;
+  alias?: string;
+}
+
+export interface AddSourceMountResponse {
+  ok: true;
+  mount: SourceMountRecord;
+  mounts: SourceMountsOverview;
+}
+
+export interface RemoveSourceMountResponse {
+  ok: true;
+  alias: string;
+  removed_path: string;
+  mounts: SourceMountsOverview;
 }
 
 export interface AttachmentPointer {

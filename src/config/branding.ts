@@ -1,5 +1,6 @@
 export interface BrandingConfig {
   appName: string;
+  logoUrl?: string;
   welcomeTitle: string;
   welcomeSubtitle: string;
   connectionTitle: string;
@@ -44,6 +45,7 @@ export function getBrandingConfig(
 
   const envOverrides: Partial<BrandingConfig> = {
     appName: env.VITE_APP_NAME,
+    logoUrl: env.VITE_APP_LOGO_URL,
     welcomeTitle: env.VITE_WELCOME_TITLE,
     welcomeSubtitle: env.VITE_WELCOME_SUBTITLE,
     connectionTitle: env.VITE_CONNECTION_TITLE,
@@ -56,8 +58,14 @@ export function getBrandingConfig(
     ...overrides,
   };
 
+  const rawLogoUrl =
+    typeof merged.logoUrl === 'string' && merged.logoUrl.trim().length > 0
+      ? merged.logoUrl.trim()
+      : undefined;
+
   return {
     appName: cleanOverride(merged.appName, DEFAULT_BRANDING_CONFIG.appName),
+    logoUrl: rawLogoUrl,
     welcomeTitle: cleanOverride(merged.welcomeTitle, DEFAULT_BRANDING_CONFIG.welcomeTitle),
     welcomeSubtitle: cleanOverride(
       merged.welcomeSubtitle,

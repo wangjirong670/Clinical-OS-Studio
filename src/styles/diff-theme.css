@@ -1,4 +1,4 @@
-/* Paper-light overrides for @pierre/diffs Shadow DOM variables */
+/* Light & dark reading-room overrides for @pierre/diffs Shadow DOM variables */
 .paper-diff-host {
   --diffs-bg: var(--diff-surface);
   --diffs-fg: var(--ink-primary);
@@ -11,4 +11,16 @@
   --diffs-font-family: var(--font-mono);
   --diffs-font-size: 12px;
   --diffs-line-height: 1.55;
+}
+
+[data-theme="dark"] .paper-diff-host {
+  color-scheme: dark;
+  --diffs-bg: var(--diff-surface);
+  --diffs-fg: var(--ink-primary);
+  --diffs-fg-number: var(--ink-muted);
+  --diffs-addition-color: var(--color-pass);
+  --diffs-deletion-color: var(--color-fail);
+  --diffs-bg-addition: var(--diff-add-bg);
+  --diffs-bg-deletion: var(--diff-del-bg);
+  --diffs-bg-separator: var(--diff-hunk-bg);
 }

@@ -4,6 +4,8 @@ import type {
   BranchInfo,
   CaseDetail,
   CaseSummary,
+  CaseTimelineResponse,
+  ExportCaseResponse,
   MergeRequest,
   MergeResponse,
   PreviewResponse,
@@ -128,5 +130,31 @@ export async function mergeBranch(
       body: JSON.stringify(payload),
       baseUrl,
     },
+  );
+}
+
+/**
+ * Fetches the read-only clinical timeline projected from main in ascending occurred_at order.
+ */
+export async function getCaseTimeline(
+  caseId: string,
+  baseUrl?: string,
+): Promise<CaseTimelineResponse> {
+  return requestJson<CaseTimelineResponse>(
+    `/api/cases/${encodeURIComponent(caseId)}/timeline`,
+    { method: 'GET', baseUrl },
+  );
+}
+
+/**
+ * Exports a case's read-only main ledger as a single deterministic Markdown file payload.
+ */
+export async function exportCaseMain(
+  caseId: string,
+  baseUrl?: string,
+): Promise<ExportCaseResponse> {
+  return requestJson<ExportCaseResponse>(
+    `/api/cases/${encodeURIComponent(caseId)}/export`,
+    { method: 'GET', baseUrl },
   );
 }

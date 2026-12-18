@@ -18,14 +18,31 @@ import {
   getBrandingConfig,
 } from '../branding';
 import {
+  DEFAULT_DARK_SEMANTIC_PALETTE,
+  DEFAULT_LIGHT_SEMANTIC_PALETTE,
   DEFAULT_SEMANTIC_PALETTE,
   MIN_TEXT_CONTRAST_RATIO,
+  THEME_STORAGE_KEY,
+  applyThemeTokens,
+  assertThemeContrast,
   compositeOver,
   contrastRatio,
   enforceRuntimeSemanticPalette,
+  getThemePreference,
   relativeLuminance,
+  resolveTheme,
+  setThemePreference,
   validateSemanticPalette,
+  validateThemeContrast,
 } from '../theme';
+import {
+  DEFAULT_POLICY_CONFIG,
+  DENSITY_STORAGE_KEY,
+  applyDensityToDocument,
+  getLocalDensity,
+  getPolicyConfig,
+  setLocalDensity,
+} from '../policy';
 
 describe('connection config', () => {
   beforeEach(() => {
@@ -132,6 +149,97 @@ describe('theme semantic contrast safety lock', () => {
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.includes('too close'))).toBe(true);
+  });
+
+  it('enforces WCAG >= 4.5:1 for BOTH light and dark reading-room palettes', () => {
+    expect(() => assertThemeContrast(DEFAULT_LIGHT_SEMANTIC_PALETTE, 'light')).not.toThrow();
+    expect(() => assertThemeContrast(DEFAULT_DARK_SEMANTIC_PALETTE, 'dark')).not.toThrow();
+
+    const darkResult = validateThemeContrast(DEFAULT_DARK_SEMANTIC_PALETTE);
+    expect(darkResult.valid).toBe(true);
+    expect(darkResult.contrasts.pass).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(darkResult.contrasts.unverified).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(darkResult.contrasts.fail).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(darkResult.contrasts.pureClinical).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(darkResult.tintedContrasts.pass).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(darkResult.tintedContrasts.unverified).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(darkResult.tintedContrasts.fail).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+    expect(darkResult.tintedContrasts.pureClinical).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST_RATIO);
+
+    expect(() =>
+      assertThemeContrast({ ...DEFAULT_DARK_SEMANTIC_PALETTE, fail: '#442222' }, 'broken-dark'),
+    ).toThrow(/WCAG contrast lock failed/);
+  });
+
+  it('persists theme preference, applies data-theme, and restores dark defaults on violation', () => {
+    window.localStorage.clear();
+    const el = document.createElement('div');
+    expect(getThemePreference()).toBe('light');
+
+    setThemePreference('dark', el);
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    expect(resolveTheme('dark')).toBe('dark');
+    expect(el.getAttribute('data-theme')).toBe('dark');
+
+    const enforced = applyThemeTokens({ unverified: '#3A3A3A' }, 'dark', el);
+    expect(enforced.valid).toBe(false);
+    expect(enforced.restored).toContain('unverified');
+    expect(el.style.getPropertyValue('--color-unverified')).toBe(
+      DEFAULT_DARK_SEMANTIC_PALETTE.unverified,
+    );
+  });
+});
+
+describe('policy config & density (Layer 2/3)', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    delete window.__CLINICAL_OS_POLICY__;
+  });
+
+  it('defaults to minimal clean unlocked state with empty extension slots', () => {
+    expect(getPolicyConfig()).toEqual(DEFAULT_POLICY_CONFIG);
+    expect(getPolicyConfig().composerSkillChips).toEqual([]);
+    expect(getPolicyConfig().drawerSpecialtyCards).toEqual([]);
+    expect(getPolicyConfig().lockProviderConfig).toBe(false);
+  });
+
+  it('merges declarative window overrides and clamps/sanitizes invalid entries', () => {
+    window.__CLINICAL_OS_POLICY__ = {
+      density: 'compact',
+      defaultDrawerWidth: 9999,
+      exportHeaderTemplate: '医院导出 {{case_id}}',
+      lockProviderConfig: true,
+      lockMcpReload: true,
+      lockSourceMounts: false,
+      composerSkillChips: [
+        { id: 'c1', label: '骨伤摘要', command: '/summary', description: '生成摘要' },
+        { id: ' ', label: 'bad', command: '/bad' },
+      ],
+      drawerSpecialtyCards: [
+        { id: 's1', title: '质控提醒', summary: '核查过敏史', badge: '科室' },
+      ],
+    };
+    const cfg = getPolicyConfig();
+    expect(cfg.density).toBe('compact');
+    expect(cfg.defaultDrawerWidth).toBe(MAX_DRAWER_WIDTH);
+    expect(cfg.exportHeaderTemplate).toBe('医院导出 {{case_id}}');
+    expect(cfg.lockProviderConfig).toBe(true);
+    expect(cfg.lockMcpReload).toBe(true);
+    expect(cfg.lockSourceMounts).toBe(false);
+    expect(cfg.composerSkillChips).toHaveLength(1);
+    expect(cfg.drawerSpecialtyCards).toHaveLength(1);
+  });
+
+  it('persists local density preference and applies data-density attribute', () => {
+    const el = document.createElement('div');
+    expect(getLocalDensity()).toBeNull();
+    setLocalDensity('compact', el);
+    expect(window.localStorage.getItem(DENSITY_STORAGE_KEY)).toBe('compact');
+    expect(getLocalDensity()).toBe('compact');
+    expect(el.getAttribute('data-density')).toBe('compact');
+
+    applyDensityToDocument('comfortable', el);
+    expect(el.getAttribute('data-density')).toBe('comfortable');
   });
 });
 
