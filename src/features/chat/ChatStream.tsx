@@ -1,0 +1,211 @@
+import { ArrowDown } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { formatBranchHumanLabel } from '../../state/branching';
+import type { ThreadMessage } from '../../state/types';
+import { AssistantMessage } from './AssistantMessage';
+
+export interface ChatStreamProps {
+  threadKey: string;
+  messages: ThreadMessage[];
+  modelName?: string | null;
+  caseName?: string | null;
+  activeBranch?: string | null;
+  sessionId?: string | null;
+  mainFilesCount?: number;
+  mainHistoryCount?: number;
+}
+
+const NEAR_BOTTOM_THRESHOLD_PX = 64;
+
+export function ChatStream({
+  threadKey,
+  messages,
+  modelName,
+  caseName,
+  activeBranch,
+  sessionId,
+  mainFilesCount = 0,
+  mainHistoryCount = 0,
+}: ChatStreamProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+
+  // Reset anchoring when switching threads
+  useEffect(() => {
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [threadKey]);
+
+  // Stick to bottom only when user is already near bottom
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (isNearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distance <= NEAR_BOTTOM_THRESHOLD_PX;
+    isNearBottomRef.current = nearBottom;
+    setShowJumpToBottom(!nearBottom && messages.length > 0);
+  };
+
+  const scrollToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    el.scrollTop = el.scrollHeight;
+  };
+
+  const isCaseContext = Boolean(caseName);
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div
+        ref={scrollRef}
+        data-testid="chat-scroll-viewport"
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto px-6 pb-8 pt-2"
+      >
+        <div className="mx-auto w-full max-w-[var(--reader-max-width)]">
+          {messages.length === 0 ? (
+            <section aria-label="主工作台画布" className="py-12">
+              {isCaseContext ? (
+                <div className="space-y-3">
+                  <p className="text-xs tracking-wide" style={{ color: 'var(--ink-muted)' }}>
+                    病例工作区 · {activeBranch ? formatBranchHumanLabel(activeBranch) : ''}
+                  </p>
+                  <h2 className="text-xl font-medium" style={{ color: 'var(--ink-primary)' }}>
+                    {caseName}
+                  </h2>
+                  <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+                    {sessionId
+                      ? `已载入会话 ${sessionId}（暂无消息记录）。`
+                      : '已准备就绪，可直接开始围绕当前草稿分支的临床对话。'}
+                  </p>
+                  <p className="tabular-nums text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    正式病历文件 {mainFilesCount} 个 · 历史提交 {mainHistoryCount} 条
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-xs tracking-wide" style={{ color: 'var(--ink-muted)' }}>
+                    Clinical-OS Studio
+                  </p>
+                  <h2 className="text-xl font-medium" style={{ color: 'var(--ink-primary)' }}>
+                    {sessionId ? '纯问答会话已载入' : '开始一次临床问答或病例推演'}
+                  </h2>
+                  <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+                    {sessionId
+                      ? `当前为未分组纯问答会话 ${sessionId}（暂无消息记录），不会写入任何正式病历账本。`
+                      : '当前处于未分组纯问答模式；也可从左侧选择或新建病例，在隔离的草稿分支中推进诊疗记录与「确认·留痕」。'}
+                  </p>
+                </div>
+              )}
+            </section>
+          ) : (
+            <div className="space-y-7 py-4">
+              {messages.map((msg) => {
+                if (msg.kind === 'user') {
+                  return (
+                    <div key={msg.id} className="flex justify-end">
+                      <div
+                        className="max-w-[85%] whitespace-pre-wrap px-4 py-2.5 text-sm leading-relaxed"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          border: '1px solid var(--border-subtle)',
+                          borderRadius: 'var(--radius-md)',
+                          color: 'var(--ink-primary)',
+                        }}
+                      >
+                        {msg.content}
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (msg.kind === 'assistant') {
+                  return (
+                    <AssistantMessage
+                      key={msg.id}
+                      message={msg}
+                      modelName={modelName}
+                    />
+                  );
+                }
+
+                if (msg.kind === 'compaction_divider') {
+                  return (
+                    <div
+                      key={msg.id}
+                      role="separator"
+                      className="flex items-center gap-3 py-2 text-[11px] tabular-nums"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      <span
+                        className="h-px flex-1"
+                        style={{ backgroundColor: 'var(--border-subtle)' }}
+                      />
+                      <span>
+                        上下文已压缩（第 {msg.epoch} 轮 · 折叠 {msg.foldedMessages} 条，保留{' '}
+                        {msg.keptMessages} 条）
+                      </span>
+                      <span
+                        className="h-px flex-1"
+                        style={{ backgroundColor: 'var(--border-subtle)' }}
+                      />
+                    </div>
+                  );
+                }
+
+                // Minimal fallback for system_receipt before S7 dedicated receipt card
+                return (
+                  <div
+                    key={msg.id}
+                    className="px-3 py-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      color: 'var(--ink-secondary)',
+                    }}
+                  >
+                    已确认·留痕：{msg.subject}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showJumpToBottom && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          aria-label="回到底部"
+          className="absolute bottom-4 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs transition-opacity hover:opacity-90"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-hairline)',
+            boxShadow: 'var(--shadow-popover)',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>回到底部</span>
+        </button>
+      )}
+    </div>
+  );
+}

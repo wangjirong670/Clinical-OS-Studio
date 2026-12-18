@@ -1,7 +1,7 @@
 import { AlertTriangle, FileCheck2, PanelLeftOpen } from 'lucide-react';
 import { useState } from 'react';
-import { formatBranchHumanLabel } from '../../state/branching';
 import { useActiveThread } from '../../state/store';
+import { ChatStream } from '../chat';
 import { BranchSwitcher } from './BranchSwitcher';
 import { ConnectionCard } from './ConnectionCard';
 import { LeftSidebar } from './LeftSidebar';
@@ -135,83 +135,59 @@ export function AppShell() {
           </div>
         </header>
 
-        {/* Scrollable centered paper stage */}
-        <div className="flex-1 overflow-y-auto px-6 pb-10 pt-2">
-          <div className="mx-auto w-full max-w-[var(--reader-max-width)] space-y-6">
-            {ws.isReadOnlyNoKey && (
-              <div
-                role="status"
-                className="flex items-start gap-2.5 px-3.5 py-2.5 text-xs leading-relaxed"
-                style={{
-                  backgroundColor: 'var(--color-unverified-bg)',
-                  border: '1px solid var(--color-unverified-border)',
-                  borderRadius: 'var(--radius-md)',
-                  color: 'var(--color-unverified)',
-                }}
-              >
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  当前模型服务未配置 API Key，已进入只读浏览模式：您仍可浏览病例工作区、切换分支并打开「审阅」核对记录。
-                </span>
-              </div>
-            )}
-
-            {ws.workspaceError && (
-              <div
-                role="alert"
-                className="px-3.5 py-2.5 text-xs"
-                style={{
-                  backgroundColor: 'var(--color-fail-bg)',
-                  border: '1px solid var(--color-fail-border)',
-                  borderRadius: 'var(--radius-md)',
-                  color: 'var(--color-fail)',
-                }}
-              >
-                {ws.workspaceError}
-              </div>
-            )}
-
-            {/* Empty / ready paper welcome stage (S4/S5 will mount ChatStream & Composer here) */}
-            <section
-              aria-label="主工作台画布"
-              className="py-12"
-            >
-              {isCaseContext ? (
-                <div className="space-y-3">
-                  <p className="text-xs tracking-wide" style={{ color: 'var(--ink-muted)' }}>
-                    病例工作区 · {ws.activeBranch ? formatBranchHumanLabel(ws.activeBranch) : ''}
-                  </p>
-                  <h2 className="text-xl font-medium" style={{ color: 'var(--ink-primary)' }}>
-                    {ws.activeCaseDetail!.name}
-                  </h2>
-                  <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-                    {activeThread.sessionId
-                      ? `已载入会话 ${activeThread.sessionId}（共 ${activeThread.messages.length} 条记录）。`
-                      : '已准备就绪，可直接开始围绕当前草稿分支的临床对话。'}
-                  </p>
-                  <p className="tabular-nums text-xs" style={{ color: 'var(--ink-muted)' }}>
-                    正式病历文件 {ws.activeCaseDetail!.main_files.length} 个 · 历史提交{' '}
-                    {ws.activeCaseDetail!.main_history.length} 条
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <p className="text-xs tracking-wide" style={{ color: 'var(--ink-muted)' }}>
-                    Clinical-OS Studio
-                  </p>
-                  <h2 className="text-xl font-medium" style={{ color: 'var(--ink-primary)' }}>
-                    {activeThread.sessionId ? '纯问答会话已载入' : '开始一次临床问答或病例推演'}
-                  </h2>
-                  <p className="text-sm leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-                    {activeThread.sessionId
-                      ? `当前为未分组纯问答会话 ${activeThread.sessionId}（共 ${activeThread.messages.length} 条记录），不会写入任何正式病历账本。`
-                      : '当前处于未分组纯问答模式；也可从左侧选择或新建病例，在隔离的草稿分支中推进诊疗记录与「确认·留痕」。'}
-                  </p>
+        {/* Non-blocking status notices */}
+        {(ws.isReadOnlyNoKey || ws.workspaceError) && (
+          <div className="shrink-0 px-6 pt-2">
+            <div className="mx-auto w-full max-w-[var(--reader-max-width)] space-y-2">
+              {ws.isReadOnlyNoKey && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 px-3.5 py-2.5 text-xs leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--color-unverified-bg)',
+                    border: '1px solid var(--color-unverified-border)',
+                    borderRadius: 'var(--radius-md)',
+                    color: 'var(--color-unverified)',
+                  }}
+                >
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    当前模型服务未配置 API Key，已进入只读浏览模式：您仍可浏览病例工作区、切换分支并打开「审阅」核对记录。
+                  </span>
                 </div>
               )}
-            </section>
+
+              {ws.workspaceError && (
+                <div
+                  role="alert"
+                  className="px-3.5 py-2.5 text-xs"
+                  style={{
+                    backgroundColor: 'var(--color-fail-bg)',
+                    border: '1px solid var(--color-fail-border)',
+                    borderRadius: 'var(--radius-md)',
+                    color: 'var(--color-fail)',
+                  }}
+                >
+                  {ws.workspaceError}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
+
+        <ChatStream
+          threadKey={activeThread.key}
+          messages={activeThread.messages}
+          modelName={ws.health?.model_display_name || ws.health?.model}
+          caseName={isCaseContext ? ws.activeCaseDetail!.name : null}
+          activeBranch={ws.activeBranch}
+          sessionId={activeThread.sessionId}
+          mainFilesCount={ws.activeCaseDetail?.main_files.length ?? 0}
+          mainHistoryCount={ws.activeCaseDetail?.main_history.length ?? 0}
+        />
+
+        {/* Clean bottom anchor area reserved for S5 Composer */}
+        <div data-slot="composer-anchor" className="shrink-0 px-6 pb-4" />
       </main>
 
       <RightDrawer
