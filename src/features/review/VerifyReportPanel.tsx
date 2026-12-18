@@ -1,10 +1,34 @@
-import { AlertTriangle, CheckCircle2, Lock, MinusCircle, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, BookOpen, CheckCircle2, Lock, MinusCircle, ShieldAlert } from 'lucide-react';
 import { deriveGateState } from '../../state/gate';
 import type { CheckResult, PreviewDetail, VerifyReport } from '../../transport/types';
 
 export interface VerifyReportPanelProps {
   preview: PreviewDetail;
   report: VerifyReport | null | undefined;
+  onInspectSource?: (relPath: string, line?: number) => void;
+}
+
+function extractAnchorLine(item: CheckResult): number | undefined {
+  if (item.context_excerpt) {
+    const match = /^\s*>\s*(\d+)\s*[:|]/m.exec(item.context_excerpt);
+    if (match?.[1]) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  if (item.detail) {
+    const enMatch = /\bline\s+(\d+)\b/i.exec(item.detail);
+    if (enMatch?.[1]) {
+      const parsed = Number.parseInt(enMatch[1], 10);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    const zhMatch = /第\s*(\d+)\s*行/.exec(item.detail);
+    if (zhMatch?.[1]) {
+      const parsed = Number.parseInt(zhMatch[1], 10);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return undefined;
 }
 
 function formatCheckKindLabel(kind: string): string {
@@ -74,7 +98,13 @@ function ContextExcerptBlock({
   );
 }
 
-function CheckResultCard({ item }: { item: CheckResult }) {
+function CheckResultCard({
+  item,
+  onInspectSource,
+}: {
+  item: CheckResult;
+  onInspectSource?: (relPath: string, line?: number) => void;
+}) {
   const borderColor =
     item.status === 'FAIL'
       ? 'var(--color-fail-border)'
@@ -91,6 +121,8 @@ function CheckResultCard({ item }: { item: CheckResult }) {
 
   const statusLabel =
     item.status === 'FAIL' ? '未通过' : item.status === 'UNVERIFIED' ? '未核验' : '已核对';
+
+  const anchorLine = extractAnchorLine(item);
 
   return (
     <div
@@ -112,14 +144,31 @@ function CheckResultCard({ item }: { item: CheckResult }) {
           </span>
         </div>
 
-        {item.source_rel_path && (
-          <span
-            className="truncate text-[11px]"
-            style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}
-          >
-            {item.source_rel_path}
-          </span>
-        )}
+        <div className="flex min-w-0 items-center gap-2">
+          {item.source_rel_path && (
+            <span
+              className="truncate text-[11px]"
+              style={{ fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}
+            >
+              {item.source_rel_path}
+            </span>
+          )}
+          {item.source_rel_path && onInspectSource && (
+            <button
+              type="button"
+              onClick={() => onInspectSource(item.source_rel_path!, anchorLine)}
+              className="inline-flex shrink-0 items-center gap-1 px-1.5 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                border: '1px solid var(--border-hairline)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--ink-secondary)',
+              }}
+            >
+              <BookOpen className="h-3 w-3" aria-hidden="true" />
+              <span>查看真源全文</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <p
@@ -137,7 +186,7 @@ function CheckResultCard({ item }: { item: CheckResult }) {
   );
 }
 
-export function VerifyReportPanel({ preview, report }: VerifyReportPanelProps) {
+export function VerifyReportPanel({ preview, report, onInspectSource }: VerifyReportPanelProps) {
   const gate = deriveGateState(report);
   const results = Array.isArray(report?.results) ? report.results : [];
 
@@ -290,13 +339,25 @@ export function VerifyReportPanel({ preview, report }: VerifyReportPanelProps) {
       {(failItems.length > 0 || unverifiedItems.length > 0 || passItems.length > 0) && (
         <div className="space-y-2">
           {failItems.map((item) => (
-            <CheckResultCard key={`fail-${item.spec_id}`} item={item} />
+            <CheckResultCard
+              key={`fail-${item.spec_id}`}
+              item={item}
+              onInspectSource={onInspectSource}
+            />
           ))}
           {unverifiedItems.map((item) => (
-            <CheckResultCard key={`unverified-${item.spec_id}`} item={item} />
+            <CheckResultCard
+              key={`unverified-${item.spec_id}`}
+              item={item}
+              onInspectSource={onInspectSource}
+            />
           ))}
           {passItems.map((item) => (
-            <CheckResultCard key={`pass-${item.spec_id}`} item={item} />
+            <CheckResultCard
+              key={`pass-${item.spec_id}`}
+              item={item}
+              onInspectSource={onInspectSource}
+            />
           ))}
         </div>
       )}

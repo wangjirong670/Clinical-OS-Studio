@@ -38,6 +38,7 @@ export interface ReviewPanelProps {
     outcome: MergeOutcome;
   }) => Promise<void> | void;
   onRequestClose?: () => void;
+  onInspectSource?: (relPath: string, line?: number) => void;
 }
 
 let receiptCounter = 0;
@@ -54,6 +55,7 @@ export function ReviewPanel({
   refreshNonce = 0,
   onMergeSucceeded,
   onRequestClose,
+  onInspectSource,
 }: ReviewPanelProps) {
   const appState = useAppState();
   const dispatch = useAppDispatch();
@@ -388,7 +390,11 @@ export function ReviewPanel({
 
       {previewData && (
         <>
-          <VerifyReportPanel preview={previewData.preview} report={report} />
+          <VerifyReportPanel
+            preview={previewData.preview}
+            report={report}
+            onInspectSource={onInspectSource}
+          />
           <DiffViewer
             diffs={previewData.preview.diffs}
             mainFiles={mainFiles}

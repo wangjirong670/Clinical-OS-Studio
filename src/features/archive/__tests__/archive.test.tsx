@@ -1,0 +1,351 @@
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RightDrawer } from '../../shell/RightDrawer';
+import { VerifyReportPanel } from '../../review/VerifyReportPanel';
+import { SourceObservationPanel } from '../SourceObservationPanel';
+import { TimelineLedgerPanel } from '../TimelineLedgerPanel';
+import type { MainHistoryEntry, PreviewDetail, VerifyReport } from '../../../transport/types';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('M2 archive & right drawer', () => {
+  beforeEach(() => {
+    delete (window as unknown as Record<string, unknown>).__CLINICAL_OS_POLICY__;
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('sorts timeline by occurred_at ascending, separates dual timestamps, preserves superseded records with strikethrough and bidirectional highlight jump', async () => {
+    const commitOld = 'aaaa111122223333444455556666777788889999';
+    const commitCorr = 'bbbb111122223333444455556666777788889999';
+    const commitVisit = 'cccc111122223333444455556666777788889999';
+
+    const mainHistory: MainHistoryEntry[] = [
+      {
+        commit_oid: commitOld,
+        parent_oids: [],
+        subject: '初诊记录：体温 37.2',
+        raw_message: '初诊记录：体温 37.2\n\nConfirmed-By: dr-wang\nConfirmed-At: 2026-12-10T09:05:00Z',
+        trailers: {
+          confirmed_by: 'dr-wang',
+          confirmed_at: '2026-12-10T09:05:00Z',
+          verified_report_sha256: 'rep-sha-old',
+          verified_summary: '1/0/0',
+          session_ref: 'sess-1',
+        },
+      },
+      {
+        commit_oid: commitCorr,
+        parent_oids: [commitOld],
+        subject: '红字冲正：体温应为 38.5',
+        raw_message: `红字冲正：体温应为 38.5\n\nCorrects-Commit: ${commitOld}`,
+        trailers: {
+          confirmed_by: 'dr-wang',
+          confirmed_at: '2026-12-11T10:30:00Z',
+          verified_report_sha256: 'rep-sha-corr',
+        },
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/cases/c1/timeline')) {
+        // Deliberately unsorted response
+        return jsonResponse({
+          ok: true,
+          case_id: 'c1',
+          entries: [
+            {
+              commit_oid: commitVisit,
+              subject: '复诊随访记录',
+              kind: 'visit',
+              occurred_at: '2026-12-12T08:00:00Z',
+              effective: true,
+              corrected_by: [],
+              corrects_commit: null,
+            },
+            {
+              commit_oid: commitOld,
+              subject: '初诊记录：体温 37.2',
+              kind: 'visit',
+              occurred_at: '2026-12-10T09:00:00Z',
+              effective: false,
+              corrected_by: [commitCorr],
+              corrects_commit: null,
+            },
+            {
+              commit_oid: commitCorr,
+              subject: '红字冲正：体温应为 38.5',
+              kind: 'correction',
+              occurred_at: '2026-12-11T10:00:00Z',
+              effective: true,
+              corrected_by: [],
+              corrects_commit: commitOld,
+            },
+          ],
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    const onOpenCorrection = vi.fn();
+    render(
+      <TimelineLedgerPanel
+        caseId="c1"
+        mainHistory={mainHistory}
+        onOpenMergeCorrection={onOpenCorrection}
+      />,
+    );
+
+    const list = await screen.findByRole('list', { name: '正式病历时间线' });
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveAttribute('data-commit-oid', commitOld);
+    expect(items[1]).toHaveAttribute('data-commit-oid', commitCorr);
+    expect(items[2]).toHaveAttribute('data-commit-oid', commitVisit);
+
+    // Dual timestamps separated
+    expect(within(items[0]!).getByText('发生时间（业务）')).toBeInTheDocument();
+    expect(within(items[0]!).getByText('2026-12-10T09:00:00Z')).toBeInTheDocument();
+    expect(within(items[0]!).getByText('确认入账时间')).toBeInTheDocument();
+    expect(within(items[0]!).getByText('2026-12-10T09:05:00Z')).toBeInTheDocument();
+
+    // Superseded record preserved with strikethrough and no delete action
+    const oldHeading = within(items[0]!).getByText('初诊记录：体温 37.2');
+    expect(oldHeading.className).toContain('line-through');
+    expect(within(items[0]!).getByText('已被冲正')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /删除/ })).not.toBeInTheDocument();
+
+    // Bidirectional jump & highlight
+    fireEvent.click(within(items[0]!).getByRole('button', { name: /查看冲正记录/ }));
+    expect(items[1]).toHaveAttribute('data-highlighted', 'true');
+    expect(items[0]).toHaveAttribute('data-highlighted', 'false');
+
+    // Toggle to effective only, then jump back to superseded record auto-restores full audit view
+    fireEvent.click(screen.getByRole('button', { name: '仅当前有效' }));
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: /查看被冲正记录/ }));
+    await waitFor(() => {
+      expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+    });
+    expect(screen.getByTestId(`timeline-entry-${commitOld}`)).toHaveAttribute('data-highlighted', 'true');
+
+    // Secondary correction trigger on effective entry
+    fireEvent.click(within(screen.getByTestId(`timeline-entry-${commitVisit}`)).getByRole('button', { name: '发起红字冲正' }));
+    expect(onOpenCorrection).toHaveBeenCalledWith(commitVisit);
+  });
+
+  it('browses read-only main files without any edit controls and exports markdown with policy header template', async () => {
+    (window as unknown as Record<string, unknown>).__CLINICAL_OS_POLICY__ = {
+      exportHeaderTemplate: '<!-- CASE: {{case_id}} AT {{exported_at}} -->',
+    };
+
+    let exportedBlob: Blob | null = null;
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      exportedBlob = blob;
+      return 'blob:mock-export';
+    });
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith('/api/cases/case-42/timeline')) {
+          return jsonResponse({ ok: true, case_id: 'case-42', entries: [] });
+        }
+        if (url.endsWith('/api/cases/case-42/branches/main/files')) {
+          return jsonResponse({
+            ok: true,
+            branch: 'main',
+            read_only: true,
+            files: [
+              { path: 'admission.md', size: 24, content: '# 入院记录\n主诉：发热 3 天' },
+            ],
+            proposal_draft: null,
+          });
+        }
+        if (url.endsWith('/api/cases/case-42/export')) {
+          return jsonResponse({
+            ok: true,
+            case_id: 'case-42',
+            file_count: 1,
+            filename: 'case-42-main.md',
+            markdown: '# 入院记录\n主诉：发热 3 天',
+          });
+        }
+        return jsonResponse({ ok: false }, 404);
+      });
+
+      render(<TimelineLedgerPanel caseId="case-42" mainHistory={[]} />);
+
+      // Open read-only main browser
+      const toggleBtn = await screen.findByRole('button', { name: /只读正式病历浏览/ });
+      fireEvent.click(toggleBtn);
+      const preview = await screen.findByTestId('readonly-main-preview');
+      expect(preview).toHaveTextContent('主诉：发热 3 天');
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /保存|编辑/ })).not.toBeInTheDocument();
+
+      // Trigger export
+      fireEvent.click(screen.getByRole('button', { name: '导出正式病历' }));
+      await waitFor(() => {
+        expect(createObjectURL).toHaveBeenCalledTimes(1);
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-export');
+      });
+      expect(exportedBlob).not.toBeNull();
+      const exportedBlobContent = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(exportedBlob!);
+      });
+      expect(exportedBlobContent).toContain('<!-- CASE: case-42 AT ');
+      expect(exportedBlobContent).toContain('# 入院记录');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { value: originalCreateObjectURL, configurable: true });
+      Object.defineProperty(URL, 'revokeObjectURL', { value: originalRevokeObjectURL, configurable: true });
+    }
+  });
+
+  it('renders 1-based source context lines with jump highlight and permanent observation non-green badge', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/sources/context')) {
+        return jsonResponse({
+          ok: true,
+          rel_path: 'guidelines/htn.md',
+          sha256: 'abc123sha256',
+          encoding: 'utf-8',
+          total_lines: 200,
+          start_line: 10,
+          end_line: 12,
+          lines: [
+            { line_number: 10, text: '收缩压控制参考' },
+            { line_number: 11, text: '目标 < 140/90 mmHg' },
+            { line_number: 12, text: '定期随访复测' },
+          ],
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(
+      <SourceObservationPanel
+        caseId="c1"
+        sourceFiles={['guidelines/htn.md']}
+        jumpTarget={{ relPath: 'guidelines/htn.md', line: 11, requestId: 1 }}
+        attachments={[
+          {
+            id: 'att-img-1',
+            filename: 'lab-photo.png',
+            contentType: 'image/png',
+            bytes: 2048,
+            messageRole: 'user',
+          },
+        ]}
+      />,
+    );
+
+    const linesContainer = await screen.findByTestId('source-context-lines');
+    const line11 = linesContainer.querySelector('[data-line-number="11"]');
+    expect(line11).not.toBeNull();
+    expect(line11).toHaveAttribute('data-highlighted', 'true');
+    expect(line11?.textContent).toContain('目标 < 140/90 mmHg');
+
+    // Audit metadata visible when expanded
+    fireEvent.click(screen.getByText('文件校验信息'));
+    expect(screen.getByText('abc123sha256')).toBeInTheDocument();
+
+    // Permanent observation badge on header and every attachment card
+    const badges = screen.getAllByText('仅作观察参考 · 非绿灯');
+    expect(badges.length).toBeGreaterThanOrEqual(2);
+
+    // Lightbox open & close
+    fireEvent.click(screen.getByRole('button', { name: '放大预览 lab-photo.png' }));
+    const dialog = await screen.findByRole('dialog', { name: '预览图片 lab-photo.png' });
+    expect(within(dialog).getByText('仅作观察参考 · 非绿灯')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('switches RightDrawer across 3 tabs and triggers onInspectSource from VerifyReportPanel', () => {
+    const onTabChange = vi.fn();
+    const onInspectSource = vi.fn();
+    const report: VerifyReport = {
+      branch_head: 'bh-1',
+      generated_at: '2026-12-18T10:00:00Z',
+      check_specs: [],
+      results: [
+        {
+          spec_id: 'spec-1',
+          kind: 'verify_quote',
+          status: 'PASS',
+          source_rel_path: 'guidelines/dm.md',
+          detail: 'Exact match',
+          context_excerpt: '  11: 空腹血糖\n> 12: HbA1c < 7.0%\n  13: 复查',
+        },
+      ],
+      pass_count: 1,
+      unverified_count: 0,
+      fail_count: 0,
+      overall_status: 'PASS',
+      claims_stale: false,
+      report_sha256: 'sha-1',
+    };
+    const preview: PreviewDetail = {
+      branch_name: 'work/draft-1',
+      main_head: 'mh-1',
+      branch_head: 'bh-1',
+      merge_base: 'mh-1',
+      has_conflicts: false,
+      conflict_paths: [],
+      diffs: [],
+      verify_report: report,
+    };
+
+    render(
+      <RightDrawer
+        open={true}
+        onClose={vi.fn()}
+        onTabChange={onTabChange}
+        reviewContent={
+          <VerifyReportPanel
+            preview={preview}
+            report={report}
+            onInspectSource={onInspectSource}
+          />
+        }
+        timelineContent={<div>时间线内容占位</div>}
+        sourcesContent={<div>真源内容占位</div>}
+        extraCards={<div>专科扩展卡片</div>}
+      />,
+    );
+
+    expect(screen.getByText('专科扩展卡片')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看真源全文' }));
+    expect(onInspectSource).toHaveBeenCalledWith('guidelines/dm.md', 12);
+
+    fireEvent.click(screen.getByRole('tab', { name: '时间线与账本' }));
+    expect(onTabChange).toHaveBeenCalledWith('timeline');
+    expect(screen.getByText('时间线内容占位')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '真源与观察' }));
+    expect(onTabChange).toHaveBeenCalledWith('sources');
+    expect(screen.getByText('真源内容占位')).toBeInTheDocument();
+  });
+});
