@@ -54,23 +54,28 @@ export function parseMcpToolName(toolName: string): ParsedMcpToolName | null {
   return { server, tool };
 }
 
-export function extractSubagentModel(args: unknown): string | null {
-  let obj: Record<string, unknown> | null = null;
+function parseToolArgsObject(args: unknown): Record<string, unknown> | null {
   if (typeof args === 'object' && args !== null && !Array.isArray(args)) {
-    obj = args as Record<string, unknown>;
-  } else if (typeof args === 'string') {
+    return args as Record<string, unknown>;
+  }
+  if (typeof args === 'string') {
     const trimmed = args.trim();
     if (trimmed.startsWith('{')) {
       try {
         const parsed = JSON.parse(trimmed) as unknown;
         if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-          obj = parsed as Record<string, unknown>;
+          return parsed as Record<string, unknown>;
         }
       } catch {
         return null;
       }
     }
   }
+  return null;
+}
+
+export function extractSubagentModel(args: unknown): string | null {
+  const obj = parseToolArgsObject(args);
   if (!obj) return null;
   const raw = obj.model;
   if (typeof raw === 'string' && raw.trim().length > 0) {
@@ -79,10 +84,21 @@ export function extractSubagentModel(args: unknown): string | null {
   return null;
 }
 
+const CASE_READ_ACTION_LABELS: Record<string, string> = {
+  timeline: '查看临床时间线',
+};
+
 export function formatToolStepLabel(toolName: string, args?: unknown): string {
   if (toolName === 'subagent') {
     const model = extractSubagentModel(args);
     return model ? `只读子代理[${model}]` : '只读子代理';
+  }
+  if (toolName === 'case_read') {
+    const obj = parseToolArgsObject(args);
+    const action = typeof obj?.action === 'string' ? obj.action.trim() : '';
+    if (action && Object.prototype.hasOwnProperty.call(CASE_READ_ACTION_LABELS, action)) {
+      return CASE_READ_ACTION_LABELS[action]!;
+    }
   }
   return getToolLabel(toolName);
 }

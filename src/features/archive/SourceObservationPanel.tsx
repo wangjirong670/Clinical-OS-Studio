@@ -178,7 +178,9 @@ export function SourceObservationPanel({
 
   const canPrevPage = (contextData?.start_line ?? windowRange.startLine) > 1;
   const canNextPage =
-    contextData !== null && contextData.end_line < contextData.total_lines;
+    contextData !== null &&
+    contextData.end_line > 0 &&
+    contextData.end_line < contextData.total_lines;
 
   const handlePrevPage = () => {
     if (!canPrevPage) return;
@@ -273,8 +275,9 @@ export function SourceObservationPanel({
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] archive-muted tabular-nums">
                   <span>
-                    第 {contextData.start_line}–{contextData.end_line} 行 / 共{' '}
-                    {contextData.total_lines} 行
+                    {contextData.end_line === 0 || contextData.lines.length === 0
+                      ? `无匹配行 / 共 ${contextData.total_lines} 行`
+                      : `第 ${contextData.start_line}–${contextData.end_line} 行 / 共 ${contextData.total_lines} 行`}
                   </span>
                   <div className="flex items-center gap-1">
                     <button
@@ -297,6 +300,19 @@ export function SourceObservationPanel({
                     </button>
                   </div>
                 </div>
+
+                {contextData.hint && (
+                  <p
+                    role="status"
+                    className="rounded-md border px-2.5 py-1.5 text-[11px] archive-muted"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface)',
+                    }}
+                  >
+                    {contextData.hint}
+                  </p>
+                )}
 
                 <div className="archive-source-viewer" data-testid="source-context-lines">
                   {contextData.lines.map((line) => {

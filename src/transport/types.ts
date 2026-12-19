@@ -695,6 +695,7 @@ export interface SourceContextResponse {
   start_line: number;
   end_line: number;
   lines: SourceContextLine[];
+  hint?: string;
 }
 
 export interface MountEntry {

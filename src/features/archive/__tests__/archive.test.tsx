@@ -348,4 +348,34 @@ describe('M2 archive & right drawer', () => {
     expect(onTabChange).toHaveBeenCalledWith('sources');
     expect(screen.getByText('真源内容占位')).toBeInTheDocument();
   });
+
+  it('guards end_line=0 out-of-range source context without rendering L10-L0 and shows hint', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({
+        ok: true,
+        rel_path: 'guidelines/empty-tail.md',
+        sha256: 'sha-oob',
+        encoding: 'utf-8',
+        total_lines: 5,
+        start_line: 10,
+        end_line: 0,
+        lines: [],
+        hint: '有效行号区间为 1..=5',
+      }),
+    );
+
+    render(
+      <SourceObservationPanel
+        caseId="case-1"
+        baseUrl="http://127.0.0.1:3000"
+        sourceFiles={['guidelines/empty-tail.md']}
+        attachments={[]}
+      />,
+    );
+
+    expect(await screen.findByText('无匹配行 / 共 5 行')).toBeInTheDocument();
+    expect(screen.queryByText(/第 10–0 行/)).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('有效行号区间为 1..=5');
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
+  });
 });

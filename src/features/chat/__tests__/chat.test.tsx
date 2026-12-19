@@ -63,6 +63,10 @@ describe('S4 ChatStream, AssistantMessage, TraceFold & SystemReceiptMessage', ()
     });
 
     expect(formatToolStepLabel('subagent', { task: '汇总旧案' })).toBe('只读子代理');
+    expect(formatToolStepLabel('case_read', { action: 'timeline' })).toBe('查看临床时间线');
+    expect(formatToolStepLabel('case_read', '{"action":"timeline"}')).toBe('查看临床时间线');
+    expect(formatToolStepLabel('case_read', { action: 'read_file' })).toBe('查阅正式病历');
+    expect(formatToolStepLabel('case_read', { action: 'unknown_future' })).toBe('查阅正式病历');
     expect(
       formatToolStepLabel('subagent', { task: '汇总旧案', model: 'deepseek-reasoner' }),
     ).toBe('只读子代理[deepseek-reasoner]');
