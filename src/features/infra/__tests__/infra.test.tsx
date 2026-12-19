@@ -542,8 +542,9 @@ describe('M2 infra modals and ProviderSetupCard', () => {
       />,
     );
 
-    const effortSelect = screen.getByLabelText('默认思考强度');
-    expect(effortSelect).toHaveValue('high');
+    const effortSlider = screen.getByRole('slider', { name: '默认思考强度' });
+    expect(effortSlider).toHaveAttribute('data-effort', 'high');
+    expect(effortSlider).toHaveAttribute('aria-valuenow', '4');
 
     fireEvent.change(screen.getByLabelText('最大输出长度（tokens）'), {
       target: { value: '8192' },
@@ -567,7 +568,10 @@ describe('M2 infra modals and ProviderSetupCard', () => {
         onClose={() => {}}
       />,
     );
-    expect(screen.getByLabelText('默认思考强度')).toBeDisabled();
+    expect(screen.getByRole('slider', { name: '默认思考强度' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     expect(screen.getByText(/安全忽略思考强度/)).toBeInTheDocument();
   });
 });

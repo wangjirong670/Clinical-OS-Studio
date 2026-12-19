@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./diff-theme.css";
+@import "./reasoning-capsule.css";
 
 @layer base {
   html,

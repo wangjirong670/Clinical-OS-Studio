@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, Lock, RefreshCw, Sparkles } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { ReasoningEffortCapsule } from '../../components/ReasoningEffortCapsule';
 import { probeProviderModels, updateProviderConfig } from '../../transport/system';
 import type {
   ModelMetadata,
@@ -21,14 +22,6 @@ const PROVIDER_OPTIONS: Array<{ value: ProviderKind; label: string; hint: string
   { value: 'openai-responses', label: 'OpenAI Responses', hint: 'OpenAI Responses 接口' },
   { value: 'anthropic-messages', label: 'Anthropic Messages', hint: 'Claude 系列原生接口' },
   { value: 'mock', label: '本地演示模式（Mock）', hint: '无需密钥，仅用于界面体验与演练' },
-];
-
-const REASONING_EFFORT_OPTIONS: Array<{ value: '' | ReasoningEffort; label: string }> = [
-  { value: '', label: '默认（跟随上游模型）' },
-  { value: 'off', label: '关闭（off）' },
-  { value: 'low', label: '低（low）' },
-  { value: 'medium', label: '中（medium）' },
-  { value: 'high', label: '高（high）' },
 ];
 
 function normalizeReasoningEffort(raw?: string | null): ReasoningEffort | null {
@@ -514,22 +507,21 @@ export function ProviderConfigForm({
       </div>
 
       <div className="infra-field">
-        <label htmlFor="provider-reasoning-effort" className="infra-label">
-          默认思考强度
-        </label>
-        <select
+        <span className="infra-label">默认思考强度</span>
+        <ReasoningEffortCapsule
           id="provider-reasoning-effort"
-          className="infra-select"
-          value={reasoningEffort ?? ''}
-          disabled={locked || provider === 'anthropic-messages'}
-          onChange={(e) => setReasoningEffort(normalizeReasoningEffort(e.target.value))}
-        >
-          {REASONING_EFFORT_OPTIONS.map((opt) => (
-            <option key={opt.value || 'default'} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+          ariaLabel="默认思考强度"
+          size="full"
+          showCaption
+          value={reasoningEffort}
+          disabled={locked}
+          ignoredNotice={
+            provider === 'anthropic-messages'
+              ? '当前协议（Anthropic Messages）安全忽略思考强度设置，避免多步工具调用异常。'
+              : null
+          }
+          onChange={setReasoningEffort}
+        />
         {provider === 'anthropic-messages' && (
           <p className="infra-muted">
             当前协议（Anthropic Messages）安全忽略思考强度设置，避免多步工具调用异常。

@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { ContextRing } from '../../components/ContextRing';
+import { ReasoningEffortCapsule } from '../../components/ReasoningEffortCapsule';
 import { getPolicyConfig, type ComposerSkillChip } from '../../config/policy';
 import { useActiveThread } from '../../state/store';
 import type { BranchInfo, ReasoningEffort } from '../../transport/types';
@@ -136,13 +137,6 @@ async function readDirectoryFilesRecursive(
 
   return collected;
 }
-
-const EFFORT_LABELS: Record<ReasoningEffort, string> = {
-  off: '关闭',
-  low: '低',
-  medium: '中',
-  high: '高',
-};
 
 export function Composer({
   baseUrl,
@@ -835,40 +829,17 @@ export function Composer({
               </span>
             )}
 
-            <select
-              aria-label="思考强度"
-              value={isAnthropic ? '' : (effortOverride ?? '')}
-              disabled={composer.isStreaming || disabledReadOnly || isAnthropic}
-              title={
-                isAnthropic
-                  ? '当前协议（Anthropic Messages）安全忽略思考强度'
-                  : '单次对话思考强度（不修改全局设置）'
+            <ReasoningEffortCapsule
+              ariaLabel="思考强度"
+              size="compact"
+              value={isAnthropic ? null : effortOverride}
+              defaultEffort={defaultReasoningEffort}
+              disabled={composer.isStreaming || disabledReadOnly}
+              ignoredNotice={
+                isAnthropic ? '当前协议（Anthropic Messages）安全忽略思考强度' : null
               }
-              onChange={(e) => {
-                const v = e.target.value;
-                setEffortOverride(
-                  v === 'off' || v === 'low' || v === 'medium' || v === 'high' ? v : null,
-                );
-              }}
-              className="rounded-full px-2 py-0.5 text-[11px] outline-none transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
-              style={{
-                backgroundColor: 'transparent',
-                color: 'var(--ink-secondary)',
-                border: '1px solid var(--border-subtle)',
-              }}
-            >
-              <option value="">
-                {isAnthropic
-                  ? '思考 · 协议忽略'
-                  : defaultReasoningEffort
-                    ? `思考 · 默认(${EFFORT_LABELS[defaultReasoningEffort]})`
-                    : '思考 · 默认'}
-              </option>
-              <option value="off">思考 · 关闭</option>
-              <option value="low">思考 · 低</option>
-              <option value="medium">思考 · 中</option>
-              <option value="high">思考 · 高</option>
-            </select>
+              onChange={setEffortOverride}
+            />
 
             <ContextRing
               usage={composer.usage}
