@@ -83,3 +83,21 @@ export async function pickDirectory(title?: string): Promise<string | null> {
   }
   return null;
 }
+
+/**
+ * Syncs the native desktop window chrome (e.g. Windows DWM title bar) with the
+ * resolved light/dark theme. Gracefully no-ops in plain web browsers.
+ */
+export async function syncDesktopWindowTheme(
+  theme: 'light' | 'dark' | null,
+): Promise<void> {
+  if (!isTauriDesktop()) {
+    return;
+  }
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().setTheme(theme);
+  } catch {
+    // Ignore unsupported platform/window errors so UI theme switching never fails.
+  }
+}

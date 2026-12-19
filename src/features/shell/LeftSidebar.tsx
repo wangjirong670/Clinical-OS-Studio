@@ -102,6 +102,20 @@ export function LeftSidebar({
   const [newCaseName, setNewCaseName] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
   const [submittingCase, setSubmittingCase] = useState(false);
+  const [collapsedCaseIds, setCollapsedCaseIds] = useState<Record<string, boolean>>({});
+  const prevActiveCaseIdRef = useRef<string | null>(activeCaseId);
+
+  useEffect(() => {
+    if (activeCaseId && activeCaseId !== prevActiveCaseIdRef.current) {
+      setCollapsedCaseIds((prev) => {
+        if (!prev[activeCaseId]) return prev;
+        const next = { ...prev };
+        delete next[activeCaseId];
+        return next;
+      });
+    }
+    prevActiveCaseIdRef.current = activeCaseId;
+  }, [activeCaseId]);
 
   const [sessionMetaMap, setSessionMetaMap] = useState<Record<string, SessionMetaEntry>>(() =>
     loadSessionMetaMap(),
@@ -676,11 +690,29 @@ export function LeftSidebar({
             <ul className="space-y-0.5">
               {cases.map((item) => {
                 const isActive = item.case_id === activeCaseId;
+                const isExpanded = isActive && !collapsedCaseIds[item.case_id];
+                const handleCaseRowClick = () => {
+                  if (isActive) {
+                    setCollapsedCaseIds((prev) => ({
+                      ...prev,
+                      [item.case_id]: !prev[item.case_id],
+                    }));
+                    return;
+                  }
+                  setCollapsedCaseIds((prev) => {
+                    if (!prev[item.case_id]) return prev;
+                    const next = { ...prev };
+                    delete next[item.case_id];
+                    return next;
+                  });
+                  onSelectCase(item.case_id);
+                };
                 return (
                   <li key={item.case_id}>
                     <button
                       type="button"
-                      onClick={() => onSelectCase(item.case_id)}
+                      aria-expanded={isExpanded}
+                      onClick={handleCaseRowClick}
                       className="flex w-full items-center gap-1.5 px-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
                       style={{
                         backgroundColor: isActive ? 'var(--bg-selection)' : 'transparent',
@@ -691,7 +723,7 @@ export function LeftSidebar({
                         fontSize: 'var(--font-size-sidebar)',
                       }}
                     >
-                      {isActive ? (
+                      {isExpanded ? (
                         <ChevronDown
                           className="h-3.5 w-3.5 shrink-0"
                           style={{ color: 'var(--ink-muted)' }}
@@ -712,7 +744,7 @@ export function LeftSidebar({
                       <span className="truncate">{item.name}</span>
                     </button>
 
-                    {isActive && activeBranch && (
+                    {isExpanded && activeBranch && (
                       <div className="mt-0.5 space-y-0.5 pl-6 pr-1">
                         {onStartNewDraftInCase && (
                           <button

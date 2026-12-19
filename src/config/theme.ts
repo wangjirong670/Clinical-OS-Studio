@@ -1,3 +1,5 @@
+import { syncDesktopWindowTheme } from '../desktop/bridge';
+
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
 
@@ -530,6 +532,10 @@ export function applyThemeTokens(
         }
       }
     }
+  }
+
+  if (typeof document !== 'undefined' && target === document.documentElement) {
+    void syncDesktopWindowTheme(resolved);
   }
 
   return enforceRuntimeSemanticPalette(target, resolved);

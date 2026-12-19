@@ -1011,4 +1011,57 @@ describe('S3 AppShell & ConnectionCard', () => {
       await screen.findByRole('button', { name: '患者反复胸闷三天伴轻度气促' }),
     ).toBeInTheDocument();
   });
+
+  it('toggles case workspace folder collapse and re-expand on repeated clicks', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/workspace/status')) {
+        return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });
+      }
+      if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, files: [] });
+      if (url.endsWith('/api/cases/case-zhang')) {
+        return jsonResponse({
+          ok: true,
+          case: {
+            ...SAMPLE_CASES[0],
+            main_files: [],
+            main_history: [],
+          },
+        });
+      }
+      if (url.includes('/api/sessions?case_id=case-zhang')) {
+        return jsonResponse({ ok: true, sessions: ['zhang-draft-s1'] });
+      }
+      if (url.endsWith('/api/sessions/zhang-draft-s1?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2')) {
+        return jsonResponse({ ok: true, session_id: 'zhang-draft-s1', records: [], parse_errors: 0 });
+      }
+      if (url.endsWith('/api/sessions')) {
+        return jsonResponse({ ok: true, sessions: [] });
+      }
+      return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
+    });
+
+    render(<App />);
+
+    const caseBtn = await screen.findByRole('button', { name: '张某某' });
+    expect(caseBtn).toHaveAttribute('aria-expanded', 'false');
+
+    // First click selects and expands the case folder
+    fireEvent.click(caseBtn);
+    expect(await screen.findByRole('button', { name: 'zhang-draft-s1' })).toBeInTheDocument();
+    expect(caseBtn).toHaveAttribute('aria-expanded', 'true');
+
+    // Second click collapses the expanded folder while keeping the case selected
+    fireEvent.click(caseBtn);
+    expect(caseBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'zhang-draft-s1' })).not.toBeInTheDocument();
+
+    // Third click expands it again
+    fireEvent.click(caseBtn);
+    expect(caseBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByRole('button', { name: 'zhang-draft-s1' })).toBeInTheDocument();
+  });
 });

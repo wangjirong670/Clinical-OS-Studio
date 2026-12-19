@@ -195,6 +195,26 @@ export function Composer({
   const [dropError, setDropError] = useState<string | null>(null);
 
   useEffect(() => {
+    const hasFiles = (dt: DataTransfer | null): boolean => {
+      if (!dt) return false;
+      if (dt.files && dt.files.length > 0) return true;
+      return Array.from(dt.types ?? []).includes('Files');
+    };
+    const preventWindowFileDrop = (e: globalThis.DragEvent) => {
+      if (e.defaultPrevented) return;
+      if (hasFiles(e.dataTransfer)) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('dragover', preventWindowFileDrop);
+    window.addEventListener('drop', preventWindowFileDrop);
+    return () => {
+      window.removeEventListener('dragover', preventWindowFileDrop);
+      window.removeEventListener('drop', preventWindowFileDrop);
+    };
+  }, []);
+
+  useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
@@ -442,16 +462,32 @@ export function Composer({
     }
   };
 
+  const hasDraggedFiles = (e: DragEvent<HTMLDivElement>): boolean => {
+    const dt = e.dataTransfer;
+    if (!dt) return false;
+    if (dt.files && dt.files.length > 0) return true;
+    const types = Array.from(dt.types ?? []);
+    if (types.includes('Files')) return true;
+    if (dt.items && Array.from(dt.items).some((item) => item.kind === 'file')) return true;
+    return false;
+  };
+
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
-    if (disabledReadOnly) return;
+    if (disabledReadOnly || !hasDraggedFiles(e)) return;
     e.preventDefault();
     dragDepthRef.current += 1;
     setIsDraggingOver(true);
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (disabledReadOnly) return;
+    if (disabledReadOnly || !hasDraggedFiles(e)) return;
     e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+    if (!isDraggingOver) {
+      setIsDraggingOver(true);
+    }
   };
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
@@ -471,7 +507,10 @@ export function Composer({
     setDropError(null);
 
     try {
+      // Snapshot DataTransfer items & files synchronously before any await,
+      // because browsers clear DataTransfer once the drop handler yields.
       const items = e.dataTransfer?.items ? Array.from(e.dataTransfer.items) : [];
+      const fallbackFiles = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
       const entries: WebkitEntryLike[] = [];
       for (const item of items) {
         const getEntry = (item as DataTransferItem & { webkitGetAsEntry?: () => WebkitEntryLike | null })
@@ -482,20 +521,24 @@ export function Composer({
         }
       }
 
+      let enqueued = 0;
       if (entries.length > 0) {
         for (const entry of entries) {
           if (entry.isDirectory) {
             const folderFiles = await readDirectoryFilesRecursive(entry);
             attachments.enqueueFolderFiles(entry.name, folderFiles);
+            enqueued += 1;
           } else if (entry.isFile) {
             const file = await readFileEntry(entry);
             attachments.enqueueSingleFile(file, file.name);
+            enqueued += 1;
           }
         }
-        return;
+        if (enqueued > 0) {
+          return;
+        }
       }
 
-      const fallbackFiles = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
       for (const file of fallbackFiles) {
         attachments.enqueueSingleFile(file, file.name);
       }

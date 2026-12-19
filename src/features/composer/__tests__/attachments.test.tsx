@@ -388,4 +388,53 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
 
     expect(await screen.findByRole('alert')).toHaveTextContent('拖入内容读取失败：无法读取本地文件');
   });
+
+  it('uploads files dropped directly onto the composer and falls back cleanly to dataTransfer.files', async () => {
+    const uploadedUrls: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      if (url.includes('/api/attachments?filename=') && init?.method === 'POST') {
+        uploadedUrls.push(url);
+        return jsonResponse({
+          id: 'sha-drop-report.pdf',
+          filename: 'report.pdf',
+          mime_type: 'application/pdf',
+          sha256: 'sha-drop',
+          bytes: 12,
+          kind: 'file',
+          url: '/api/attachments/sha-drop-report.pdf',
+        });
+      }
+      return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
+    });
+
+    render(<App />);
+    const textarea = await screen.findByLabelText('消息输入框');
+    const dropZone = textarea.parentElement!;
+    const droppedFile = new File(['drop-content'], 'report.pdf', { type: 'application/pdf' });
+
+    fireEvent.dragEnter(dropZone, {
+      dataTransfer: { types: ['Files'], files: [droppedFile] },
+    });
+    expect(dropZone).toHaveAttribute('data-dragging', 'true');
+
+    fireEvent.drop(dropZone, {
+      dataTransfer: {
+        types: ['Files'],
+        items: [],
+        files: [droppedFile],
+      },
+    });
+    expect(dropZone).toHaveAttribute('data-dragging', 'false');
+
+    await waitFor(() => expect(uploadedUrls).toHaveLength(1));
+    expect(uploadedUrls[0]).toMatch(/filename=report\.pdf$/);
+    const strip = await screen.findByLabelText('待发送观察附件');
+    expect(within(strip).getByText('report.pdf')).toBeInTheDocument();
+  });
 });

@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import defaultCapabilities from '../../../src-tauri/capabilities/default.json';
+import tauriConf from '../../../src-tauri/tauri.conf.json';
 import {
   getManagedBackendStatus,
   isMacDesktop,
   isTauriDesktop,
   pickDirectory,
   restartManagedBackend,
+  syncDesktopWindowTheme,
 } from '../bridge';
 
 const mockInvoke = vi.fn();
 const mockDialogOpen = vi.fn();
+const mockSetWindowTheme = vi.fn();
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
@@ -16,6 +20,12 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: (...args: unknown[]) => mockDialogOpen(...args),
+}));
+
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({
+    setTheme: (...args: unknown[]) => mockSetWindowTheme(...args),
+  }),
 }));
 
 const win = window as unknown as Record<string, unknown>;
@@ -33,6 +43,7 @@ describe('desktop bridge (Web fallback & Tauri 2 IPC)', () => {
     delete win.__TAURI_INTERNALS__;
     mockInvoke.mockReset();
     mockDialogOpen.mockReset();
+    mockSetWindowTheme.mockReset();
     setNavigatorPlatform('Win32');
   });
 
@@ -62,9 +73,11 @@ describe('desktop bridge (Web fallback & Tauri 2 IPC)', () => {
       error: null,
     });
     await expect(pickDirectory('选择目录')).resolves.toBeNull();
+    await expect(syncDesktopWindowTheme('dark')).resolves.toBeUndefined();
 
     expect(mockInvoke).not.toHaveBeenCalled();
     expect(mockDialogOpen).not.toHaveBeenCalled();
+    expect(mockSetWindowTheme).not.toHaveBeenCalled();
   });
 
   it('detects Tauri desktop and macOS platform accurately', () => {
@@ -129,5 +142,18 @@ describe('desktop bridge (Web fallback & Tauri 2 IPC)', () => {
 
     mockDialogOpen.mockResolvedValueOnce(null);
     await expect(pickDirectory()).resolves.toBeNull();
+  });
+
+  it('syncs native desktop window titlebar theme and configures HTML5 drag-drop & theme capability', async () => {
+    win.__TAURI_INTERNALS__ = {};
+    mockSetWindowTheme.mockResolvedValue(undefined);
+
+    await syncDesktopWindowTheme('dark');
+    await syncDesktopWindowTheme('light');
+    expect(mockSetWindowTheme).toHaveBeenNthCalledWith(1, 'dark');
+    expect(mockSetWindowTheme).toHaveBeenNthCalledWith(2, 'light');
+
+    expect(tauriConf.app.windows[0]?.dragDropEnabled).toBe(false);
+    expect(defaultCapabilities.permissions).toContain('core:window:allow-set-theme');
   });
 });
