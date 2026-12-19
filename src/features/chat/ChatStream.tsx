@@ -192,8 +192,8 @@ export function ChatStream({
                       <div
                         className="max-w-[85%] space-y-2"
                         style={{
-                          backgroundColor: 'var(--bg-elevated)',
-                          border: '1px solid var(--border-subtle)',
+                          backgroundColor: 'var(--accent-soft)',
+                          border: '1px solid var(--accent-border)',
                           borderRadius: 'var(--radius-md)',
                           color: 'var(--ink-primary)',
                           padding: 'var(--space-row-gap) var(--space-card-pad)',

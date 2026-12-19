@@ -369,6 +369,7 @@ export function LeftSidebar({
         style={{
           backgroundColor: isChecked || isActive ? 'var(--bg-selection)' : 'transparent',
           borderRadius: 'var(--radius-sm)',
+          boxShadow: isActive ? 'inset 2px 0 0 var(--accent)' : 'none',
         }}
       >
         {multiSelectMode && (
@@ -721,6 +722,7 @@ export function LeftSidebar({
                         fontWeight: isActive ? 500 : 400,
                         paddingBlock: 'var(--space-sidebar-row-y)',
                         fontSize: 'var(--font-size-sidebar)',
+                        boxShadow: isActive ? 'inset 2px 0 0 var(--accent)' : 'none',
                       }}
                     >
                       {isExpanded ? (

@@ -2,8 +2,10 @@ import { syncDesktopWindowTheme } from '../desktop/bridge';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
+export type AccentPreference = 'auto' | 'blue' | 'gold' | 'slate' | 'plum' | 'neutral';
 
 export const THEME_STORAGE_KEY = 'clinical_os_studio.theme';
+export const ACCENT_STORAGE_KEY = 'clinical_os_studio.accent';
 
 export interface SemanticPalette {
   background: string;
@@ -95,6 +97,50 @@ function getSafeStorage(): Storage | null {
 
 function isThemePreference(value: unknown): value is ThemePreference {
   return value === 'light' || value === 'dark' || value === 'system';
+}
+
+function isAccentPreference(value: unknown): value is AccentPreference {
+  return (
+    value === 'auto' ||
+    value === 'blue' ||
+    value === 'gold' ||
+    value === 'slate' ||
+    value === 'plum' ||
+    value === 'neutral'
+  );
+}
+
+export function getAccentPreference(): AccentPreference {
+  const storage = getSafeStorage();
+  const raw = storage?.getItem(ACCENT_STORAGE_KEY);
+  return isAccentPreference(raw) ? raw : 'auto';
+}
+
+export function applyAccentPreference(
+  pref: AccentPreference = getAccentPreference(),
+  root?: HTMLElement,
+): AccentPreference {
+  const normalized: AccentPreference = isAccentPreference(pref) ? pref : 'auto';
+  const target =
+    root ?? (typeof document !== 'undefined' ? document.documentElement : undefined);
+  if (target) {
+    if (normalized === 'auto') {
+      target.removeAttribute('data-accent');
+    } else {
+      target.setAttribute('data-accent', normalized);
+    }
+  }
+  return normalized;
+}
+
+export function setAccentPreference(
+  pref: AccentPreference,
+  root?: HTMLElement,
+): AccentPreference {
+  const normalized = applyAccentPreference(pref, root);
+  const storage = getSafeStorage();
+  storage?.setItem(ACCENT_STORAGE_KEY, normalized);
+  return normalized;
 }
 
 export function getThemePreference(): ThemePreference {

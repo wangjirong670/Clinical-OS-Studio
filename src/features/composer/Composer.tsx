@@ -817,11 +817,11 @@ export function Composer({
         onDragLeave={handleDragLeave}
         onDrop={(e) => void handleDrop(e)}
         data-dragging={isDraggingOver ? 'true' : 'false'}
-        className="transition-colors"
+        className="composer-shell transition-colors"
         style={{
-          backgroundColor: isDraggingOver ? 'var(--bg-surface)' : 'var(--surface-composer)',
+          backgroundColor: isDraggingOver ? 'var(--accent-soft)' : 'var(--surface-composer)',
           border: isDraggingOver
-            ? '1px dashed var(--ink-secondary)'
+            ? '1px dashed var(--accent)'
             : '1px solid var(--border-hairline)',
           borderRadius: 'var(--radius-lg)',
           boxShadow: 'var(--shadow-composer)',
@@ -1160,8 +1160,8 @@ export function Composer({
                 onClick={() => setEffortMenuOpen((v) => !v)}
                 className="inline-flex items-center rounded-full px-2 py-0.5 text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                 style={{
-                  color: effortOverride ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                  backgroundColor: effortMenuOpen ? 'var(--bg-selection)' : 'transparent',
+                  color: effortOverride ? 'var(--accent)' : 'var(--ink-secondary)',
+                  backgroundColor: effortMenuOpen ? 'var(--accent-soft)' : 'transparent',
                 }}
               >
                 {isAnthropic
@@ -1254,8 +1254,8 @@ export function Composer({
                 aria-label="发送"
                 className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-35"
                 style={{
-                  backgroundColor: 'var(--ink-primary)',
-                  color: 'var(--surface-composer)',
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-ink)',
                 }}
               >
                 <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />

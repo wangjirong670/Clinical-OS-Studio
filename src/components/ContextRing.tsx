@@ -176,7 +176,7 @@ export function ContextRing({
                 cy="8"
                 r={radius}
                 fill="none"
-                stroke={isNearThreshold ? 'var(--color-unverified)' : 'var(--ink-secondary)'}
+                stroke={isNearThreshold ? 'var(--color-unverified)' : 'var(--accent)'}
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeDasharray={circumference}
@@ -231,7 +231,7 @@ export function ContextRing({
                 width: `${exactPercent ?? 0}%`,
                 backgroundColor: isNearThreshold
                   ? 'var(--color-unverified)'
-                  : 'var(--ink-primary)',
+                  : 'var(--accent)',
               }}
             />
           </div>
@@ -245,7 +245,7 @@ export function ContextRing({
                   style={{
                     backgroundColor: isNearThreshold
                       ? 'var(--color-unverified)'
-                      : 'var(--ink-primary)',
+                      : 'var(--accent)',
                   }}
                 />
                 <span>当前已用上下文</span>

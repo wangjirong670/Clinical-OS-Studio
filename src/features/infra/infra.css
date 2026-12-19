@@ -187,7 +187,7 @@
 .infra-input:focus,
 .infra-select:focus,
 .infra-textarea:focus {
-  border-color: var(--ink-secondary);
+  border-color: var(--accent-border);
 }
 
 .infra-input:disabled,
@@ -240,8 +240,8 @@
 }
 
 .infra-btn--primary {
-  background-color: var(--ink-primary);
-  color: var(--bg-elevated);
+  background-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .infra-btn--primary:hover:not(:disabled) {
@@ -501,6 +501,50 @@
   background-color: var(--bg-selection);
   color: var(--ink-primary);
   font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.infra-accent-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.infra-accent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-elevated);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.infra-accent-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.infra-accent-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+.infra-accent-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-hairline);
 }
 
 .infra-settings-content {

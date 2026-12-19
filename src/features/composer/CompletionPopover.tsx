@@ -93,7 +93,7 @@ export function CompletionPopover({
                   onMouseEnter={() => onHoverIndex(idx)}
                   className="flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left text-xs transition-colors"
                   style={{
-                    backgroundColor: selected ? 'var(--bg-selection)' : 'transparent',
+                    backgroundColor: selected ? 'var(--accent-soft)' : 'transparent',
                     borderRadius: 'var(--radius-sm)',
                     color: 'var(--ink-primary)',
                   }}

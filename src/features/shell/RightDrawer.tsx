@@ -260,6 +260,7 @@ export function RightDrawer({
                   style={{
                     backgroundColor: isActive ? 'var(--bg-selection)' : 'transparent',
                     color: isActive ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                    boxShadow: isActive ? 'inset 0 -2px 0 var(--accent)' : 'none',
                   }}
                 >
                   {tab.label}

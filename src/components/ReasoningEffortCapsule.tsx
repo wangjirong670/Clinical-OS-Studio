@@ -313,9 +313,6 @@ export function ReasoningEffortCapsule({
               );
             })}
           </div>
-          {!isIgnored && activeStep.fillPercent > 0 && (
-            <span className="reasoning-capsule__edge" />
-          )}
         </div>
 
         {isIgnored ? (

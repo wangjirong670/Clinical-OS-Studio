@@ -110,7 +110,7 @@ export function TraceFold(props: TraceFoldProps) {
         {isRunning && (
           <Loader2
             className="h-3 w-3 shrink-0 animate-spin"
-            style={{ color: 'var(--ink-secondary)' }}
+            style={{ color: 'var(--accent)' }}
             aria-hidden="true"
           />
         )}

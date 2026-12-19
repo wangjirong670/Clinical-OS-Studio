@@ -20,19 +20,23 @@ import {
   getBrandingConfig,
 } from '../branding';
 import {
+  ACCENT_STORAGE_KEY,
   DEFAULT_DARK_SEMANTIC_PALETTE,
   DEFAULT_LIGHT_SEMANTIC_PALETTE,
   DEFAULT_SEMANTIC_PALETTE,
   MIN_TEXT_CONTRAST_RATIO,
   THEME_STORAGE_KEY,
+  applyAccentPreference,
   applyThemeTokens,
   assertThemeContrast,
   compositeOver,
   contrastRatio,
   enforceRuntimeSemanticPalette,
+  getAccentPreference,
   getThemePreference,
   relativeLuminance,
   resolveTheme,
+  setAccentPreference,
   setThemePreference,
   validateSemanticPalette,
   validateThemeContrast,
@@ -201,6 +205,23 @@ describe('theme semantic contrast safety lock', () => {
     expect(el.style.getPropertyValue('--color-unverified')).toBe(
       DEFAULT_DARK_SEMANTIC_PALETTE.unverified,
     );
+  });
+
+  it('persists accent preference and applies data-accent (auto removes override so light=blue / dark=gold)', () => {
+    window.localStorage.clear();
+    const el = document.createElement('div');
+    expect(getAccentPreference()).toBe('auto');
+
+    setAccentPreference('gold', el);
+    expect(window.localStorage.getItem(ACCENT_STORAGE_KEY)).toBe('gold');
+    expect(el.getAttribute('data-accent')).toBe('gold');
+
+    setAccentPreference('auto', el);
+    expect(window.localStorage.getItem(ACCENT_STORAGE_KEY)).toBe('auto');
+    expect(el.hasAttribute('data-accent')).toBe(false);
+
+    applyAccentPreference('slate', el);
+    expect(el.getAttribute('data-accent')).toBe('slate');
   });
 });
 

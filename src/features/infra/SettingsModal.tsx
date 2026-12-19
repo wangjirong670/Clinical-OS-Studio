@@ -25,8 +25,11 @@ import {
   type UiDensity,
 } from '../../config/policy';
 import {
+  getAccentPreference,
   getThemePreference,
+  setAccentPreference,
   setThemePreference,
+  type AccentPreference,
   type ThemePreference,
 } from '../../config/theme';
 import type {
@@ -88,6 +91,50 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
 const DENSITY_OPTIONS: Array<{ value: UiDensity; label: string }> = [
   { value: 'comfortable', label: '舒适' },
   { value: 'compact', label: '紧凑' },
+];
+
+const ACCENT_OPTIONS: Array<{
+  value: AccentPreference;
+  label: string;
+  swatchBackground: string;
+  desc: string;
+}> = [
+  {
+    value: 'auto',
+    label: '随主题默认',
+    swatchBackground: 'linear-gradient(135deg, var(--swatch-blue) 50%, var(--swatch-gold) 50%)',
+    desc: '浅色素纸配晴空雾蓝，暗夜阅读室配哑光鎏金',
+  },
+  {
+    value: 'blue',
+    label: '晴空雾蓝',
+    swatchBackground: 'var(--swatch-blue)',
+    desc: '克制蓝墨色调，浅色与暗色均清晰沉静',
+  },
+  {
+    value: 'gold',
+    label: '哑光鎏金',
+    swatchBackground: 'var(--swatch-gold)',
+    desc: '低眩光香槟鎏金，避开临床黄灯语义区',
+  },
+  {
+    value: 'slate',
+    label: '黛青石板',
+    swatchBackground: 'var(--swatch-slate)',
+    desc: '偏冷青墨色，适合长时间读片与审阅',
+  },
+  {
+    value: 'plum',
+    label: '烟雾梅紫',
+    swatchBackground: 'var(--swatch-plum)',
+    desc: '柔和灰紫色调，温润不刺眼',
+  },
+  {
+    value: 'neutral',
+    label: '纯净墨色',
+    swatchBackground: 'var(--swatch-neutral)',
+    desc: '回归纯中性黑白灰素纸风格',
+  },
 ];
 
 interface SettingsNavItem {
@@ -174,6 +221,7 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
+  const [accentPref, setAccentPref] = useState<AccentPreference>(() => getAccentPreference());
   const [density, setDensity] = useState<UiDensity>(() => getLocalDensity() ?? policy.density);
   const [restartingLocal, setRestartingLocal] = useState(false);
 
@@ -185,6 +233,7 @@ export function SettingsModal({
     if (!open) return;
     setActiveTab(initialEditProfileId ? 'provider' : initialTab);
     setThemePref(getThemePreference());
+    setAccentPref(getAccentPreference());
     setDensity(getLocalDensity() ?? getPolicyConfig().density);
   }, [open, initialTab, initialEditProfileId]);
 
@@ -217,6 +266,11 @@ export function SettingsModal({
   const handleThemeChange = (next: ThemePreference) => {
     setThemePreference(next);
     setThemePref(next);
+  };
+
+  const handleAccentChange = (next: AccentPreference) => {
+    setAccentPreference(next);
+    setAccentPref(next);
   };
 
   const handleDensityChange = (next: UiDensity) => {
@@ -466,6 +520,31 @@ export function SettingsModal({
                         </button>
                       ))}
                     </div>
+                  </div>
+                  <div className="infra-field">
+                    <span className="infra-label">界面强调色</span>
+                    <div className="infra-accent-grid" role="group" aria-label="界面强调色">
+                      {ACCENT_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className="infra-accent-chip"
+                          aria-pressed={accentPref === opt.value}
+                          title={opt.desc}
+                          onClick={() => handleAccentChange(opt.value)}
+                        >
+                          <span
+                            className="infra-accent-swatch"
+                            style={{ background: opt.swatchBackground }}
+                            aria-hidden="true"
+                          />
+                          <span>{opt.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="infra-muted">
+                      {ACCENT_OPTIONS.find((o) => o.value === accentPref)?.desc}（仅点缀用户气泡、思考胶囊与主操作，绝不干扰临床红黄绿三灯）
+                    </p>
                   </div>
                   <div className="infra-list-row">
                     <span className="infra-label">界面密度</span>
