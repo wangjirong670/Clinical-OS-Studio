@@ -122,7 +122,7 @@
 
 ## 六、本机最新版 `clinical-os` 实测 HTTP/SSE 接口契约
 
-> 以下契约已于 `2026-12-18` 对本机全局安装的 `clinical-os`（`v0.6.0` 最新含补全路由构建）使用隔离临时 `--data-dir` + `--provider mock serve --port 0` 全链路实测核验。
+> 以下契约已基于本机全局安装的 `clinical-os`（`v0.6.0`，含删除会话、思考强度、多供应商档案及工具原语增量更新）使用隔离临时 `--data-dir` + `--provider mock serve --port 0` 全链路实测核验。
 
 ### 传输与通用约定
 - **启动端口发现**：stdout 首行固定输出 `Clinical-OS listening on http://127.0.0.1:<PORT>`。
@@ -131,21 +131,25 @@
   - `HTTP 422` + `code: "verification_failed_blocked"` → 🔴 红灯物理硬阻断；
   - `HTTP 428` + `code: "unverified_requires_ack"` → 🟡 黄灯需显式勾选 `acknowledge_unverified: true`。
 
-### 全套端点清单（31 条 HTTP 路径 / 37 个方法端点）
+### 全套端点清单（34 条 HTTP 路径 / 42 个方法端点）
 
 | 分组 | 方法与路径 | 请求 / 响应关键字段 |
 |---|---|---|
-| **运行与配置** | `GET /api/health` | `{ ok, provider, model, base_url, model_display_name?, context_window_tokens?, auto_compact_percent, input_modalities[] }` |
+| **运行与配置** | `GET /api/health` | `{ ok, provider, model, base_url, model_display_name?, context_window_tokens?, auto_compact_percent, input_modalities[], reasoning_effort?, active_profile_id? }`（`reasoning_effort` 与 `active_profile_id` 为默认/未绑定态时省略） |
 | | `GET /api/workspace/status` | `{ ok, data_dir, source_dir, source_file_count, os_user, provider, model, base_url, context_window_tokens?, auto_compact_percent, input_modalities[], plugins[], mcp_servers[] }` |
-| | `GET \| POST /api/provider/config` | 读写 `provider`, `base_url`, `model`, `model_display_name`, `context_window_tokens`, `max_tokens`, `auto_compact_percent`, `input_modalities`, `has_api_key`, `api_key_source`, `persisted`, `model_profiles`（实测 `GET` 不含 `ok` 字段） |
+| | `GET \| POST /api/provider/config` | 读写 `provider`, `base_url`, `model`, `model_display_name`, `context_window_tokens`, `max_tokens`, `auto_compact_percent`, `input_modalities`, `reasoning_effort`, `active_profile_id?`, `has_api_key`, `api_key_source`（`"override" \| "env" \| "none"`）, `persisted`, `model_profiles`（`POST` 为全量提交，保留已有 `provider_profiles` 并诚实解绑 `active_profile_id`） |
+| | `GET /api/provider/profiles` | `{ ok, active_profile_id: string \| null, profiles: [{ id, name, provider, base_url, model, model_display_name?, api_key_env, has_api_key, has_saved_api_key, api_key_source, context_window_tokens?, max_tokens, auto_compact_percent, input_modalities[], reasoning_effort? }] }`（永不回传明文 Key） |
+| | `PUT /api/provider/profiles/{profile_id}` | 幂等新建/更新档案（支持 `api_key?` / `clear_api_key?` / `activate?`；留空不传 Key 且未设 `clear_api_key` 时保留原已存 Key）→ `{ ok, profile, active_profile_id, provider_config }` |
+| | `POST /api/provider/profiles/{profile_id}/activate` | 一键切换激活档案（流式输出中允许切换且下轮生效，缺 Key 返回 `400 invalid_config`）→ `ProviderConfigView` |
+| | `DELETE /api/provider/profiles/{profile_id}` | 删除档案（删除当前激活档案时置空 `active_profile_id` 并保持当前运行态可用）→ `{ ok, profile_id, deleted, active_profile_id }` |
 | | `POST /api/provider/probe` | 实时探测上游 `/models` 返回模型列表与模态/窗口元数据 |
 | | `GET /api/doctor` | 五组只读体检：`{ provider, sources, plugins, clinician, cases }` |
 | | `GET \| PUT /api/clinician` | 读写 `CLINICIAN.md`（写必须用 **`PUT`**）；`GET` 回 `{ path, exists, content, clinician_instructions_loaded, clinician_instructions_snapshot_taken }`；`PUT { content }` 回 `{ ok, path, exists, bytes, cleared, requires_new_session }` |
 | | `POST /api/mcp/reload` | 重载 `.mcp.json` → `{ ok, mcp: { initialized, servers[], diagnostics[] } }` |
-| **对话与会话** | `POST /api/chat` | 请求 `{ message, case_id?, branch?, session_id?, enable_tools?, attachments?: [{ id, filename? }] }`（**实测 `@source:`/`@case:` 原样透传上游，无服务端展开**）；响应头附 `x-clinical-session-id`；SSE `data: <json>` 事件类型：`reasoning_delta`, `content_delta`, `tool_call_completed`, `tool_call_started`, `tool_call_result`, `loop_warning`, `usage`, `compacted`, `done`, `interrupted`, `error` |
+| **对话与会话** | `POST /api/chat` | 请求 `{ message, case_id?, branch?, session_id?, enable_tools?, reasoning_effort?, attachments?: [{ id, filename? }] }`（`reasoning_effort` 单次覆盖不改全局，`anthropic-messages` 安全忽略；**`@source:`/`@case:` 原样透传上游**）；响应头附 `x-clinical-session-id`；SSE `data: <json>` 事件类型：`reasoning_delta`, `content_delta`, `tool_call_completed`, `tool_call_started`, `tool_call_result`, `loop_warning`, `usage`, `compacted`, `done`, `interrupted`, `error` |
 | | `POST /api/reset` | 重置内存会话 `{ case_id?, branch?, session_id? }` → `{ ok: true }` |
 | | `GET /api/sessions` | 查询 `?case_id=&branch=` → `{ ok, sessions: string[] }`（**无参仅查 `scratch/_main`；仅传 `case_id` 查 `<case>/_main`；工作分支会话必传 `case_id` + `branch`**） |
-| | `GET /api/sessions/{session_id}` | 读取仓外 JSONL 记录（**病例/分支会话必传 `?case_id=&branch=`，否则查 `scratch/_main` 静默返回空 `records[]`**）→ `{ ok, session_id, records[], parse_errors }` |
+| | `GET \| DELETE /api/sessions/{session_id}` | `GET` 读取仓外 JSONL 记录（**病例/分支会话必传 `?case_id=&branch=`**）→ `{ ok, session_id, records[], parse_errors }`；`DELETE` 删除仓外会话 JSONL 与内存态（绝不触碰 `main` 正式病历与附件；流式生成中返 `409 active_turn_conflict`，不存在返 `404 session_not_found`）→ `{ ok, session_id, deleted }` |
 | | `POST /api/sessions/{session_id}/restore` | 恢复会话至活跃上下文（**病例/分支会话同样必传 `?case_id=&branch=`**）→ `{ ok, session_id, records[], parse_errors }` |
 | | `POST /api/sessions/compact` | `{ case_id?, branch?, session_id?, instruction? }` → `{ ok, compacted, epoch, folded_messages, kept_messages, summary, message? }` |
 | **病例与账本** | `GET \| POST /api/cases` | `GET` → `{ ok, cases[] }`；`POST { name }` → `201 { ok, case }` |
@@ -158,7 +162,7 @@
 | | `GET /api/cases/{case_id}/timeline` | `{ ok, case_id, entries: [{ commit_oid, subject, kind, occurred_at, effective, corrected_by[], corrects_commit? }] }` |
 | | `GET /api/cases/{case_id}/export` | `{ ok, case_id, file_count, filename, markdown }` |
 | **只读真源** | `GET /api/sources` | `{ ok, configured, root?, files: [{ rel_path, size_bytes, sha256 }] }` |
-| | `GET /api/sources/context` | `?rel_path=&start_line=&end_line=` → `{ ok, rel_path, sha256, encoding, start_line, end_line, total_lines, lines[] }` |
+| | `GET /api/sources/context` | `?rel_path=&start_line=&end_line=` → `{ ok, rel_path, sha256, encoding, start_line, end_line, total_lines, lines[], hint? }`（空文件或越界时 `end_line === 0`、`lines === []` 并可附带 `hint`） |
 | | `GET \| POST /api/sources/mounts` | `GET` → `{ ok, mounts: { primary, saved_mounts[], plugin_mounts[] } }`；`POST { path, alias? }` → `201 { ok, mount, mounts }` |
 | | `DELETE /api/sources/mounts/{alias}` | `{ ok, alias, removed_path, mounts }` |
 | **仓外附件** | `POST /api/attachments` / `GET /api/attachments/{id}` | 单文件/图片原始二进制上传（**文件名必传 `?filename=...`**，`X-Filename`/`Content-Disposition` 会被忽略）→ `{ id, filename, mime_type, sha256, bytes, kind, url }`；`GET` 按扩展名返回真实 `Content-Type` |
