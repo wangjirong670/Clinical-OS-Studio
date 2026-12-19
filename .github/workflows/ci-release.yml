@@ -7,6 +7,19 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional existing Git tag & Draft Release to attach desktop installers to (e.g. v0.1.0)"
+        required: false
+        type: string
+      publish:
+        description: "Publish draft release after all 3-OS bundles upload"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,6 +35,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -83,6 +98,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -118,10 +135,47 @@ jobs:
       - name: Build desktop bundle
         run: npm run tauri:build
 
+      - name: Collect installers and SHA-256 checksums
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          find src-tauri/target/release/bundle -type f \( \
+            -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" \
+          \) -exec cp {} release-assets/ \;
+          ls -la release-assets
+          if [ -n "$(ls -A release-assets)" ]; then
+            if command -v sha256sum >/dev/null 2>&1; then
+              (cd release-assets && for f in *; do sha256sum "$f" > "$f.sha256"; done)
+            else
+              (cd release-assets && for f in *; do shasum -a 256 "$f" > "$f.sha256"; done)
+            fi
+          fi
+
       - name: Upload desktop bundle artifacts
         uses: actions/upload-artifact@v4
         with:
           name: clinical-os-studio-${{ runner.os }}
           path: |
-            src-tauri/target/release/bundle/**/*
+            release-assets/**/*
           if-no-files-found: error
+
+      - name: Upload installers to GitHub Draft Release
+        if: ${{ github.event.inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release upload "${{ github.event.inputs.tag }}" release-assets/* --clobber
+
+  publish-release:
+    name: Publish Draft Release
+    needs: release-build
+    if: ${{ github.event.inputs.tag != '' && github.event.inputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release edit "${{ github.event.inputs.tag }}" --repo "${{ github.repository }}" --draft=false --latest

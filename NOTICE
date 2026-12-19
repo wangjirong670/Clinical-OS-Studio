@@ -1,0 +1,21 @@
+Clinical-OS Studio
+Copyright 2026 wangjirong670 (https://github.com/wangjirong670)
+
+This product includes software developed by wangjirong670 as part of the
+Clinical-OS open-source ecosystem:
+- Frontend Workbench: https://github.com/wangjirong670/Clinical-OS-Studio (Apache-2.0)
+- Core Runtime:       https://github.com/wangjirong670/Clinical-OS (AGPL-3.0-only)
+
+License Separation Notice:
+Clinical-OS Studio is licensed under the Apache License, Version 2.0, and does
+NOT bundle or statically link the Clinical-OS core runtime. Downloading, running,
+modifying, or hosting the separate Clinical-OS core binary (`clinical-os`) is
+governed independently by the GNU Affero General Public License v3.0 only
+(AGPL-3.0-only) or a separate commercial license from wangjirong670.
+
+Trademark & Attribution Notice:
+"Clinical-OS" and "Clinical-OS Studio" are product names of wangjirong670.
+Consistent with Section 6 of the Apache License 2.0, redistribution or
+white-label modification does not grant permission to use these names as
+endorsement, and all Derivative Works must retain the attribution notices in
+this NOTICE file.

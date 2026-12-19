@@ -18,15 +18,16 @@
   - 可选模型思考强度（`off` / `low` / `medium` / `high` / 默认）与粒子流动条状调节胶囊；
   - 上下文窗口用量圆环与明细浮层、手动/自动 `/compact`、会话右键菜单与批量管理、文件/文件夹直接拖入上传、`@` / `/` 实时补全；
   - 完整基础设施视图：只读知识库挂载（桌面端支持原生选目录）、专科插件、MCP 状态与重载、`CLINICIAN.md` 编辑、`/doctor` 五组体检与冷启动配置引导。
-- **极薄 Tauri 2 桌面壳**：非测试 Rust 代码严格控制在 300 行以内，仅负责静默托管本机 `clinical-os serve --port 0`、退出防孤儿进程清理（含 Windows Job Object）、原生目录选择器与原生标题栏深浅色同步；同时支持连接远程 `clinical-os` 服务地址。
+- **极薄 Tauri 2 桌面壳**：非测试 Rust 代码严格控制在 420 行以内，零重型下载/Git 依赖，仅负责静默托管本机 `clinical-os serve --port 0`、首次知情同意后调用系统 `curl`/`tar` 下载并核对 `.sha256` 校验和拉取官方核心至 `~/.clinical-os/bin/`、退出防孤儿进程清理（含 Windows Job Object）、原生目录/文件选择器与原生标题栏深浅色同步；同时支持连接远程 `clinical-os` 服务地址。
 
 ---
 
 ## 环境要求
 
 - **Node.js** `>= 22`
-- **Clinical-OS 后端**（`clinical-os >= 0.6.0`，需位于系统 `PATH` 中，或通过远程服务地址连接）
+- **Clinical-OS 后端**（[`clinical-os >= 0.7.0`](https://github.com/wangjirong670/Clinical-OS/releases/latest)）：Studio 安装包默认**不捆绑** AGPL-3.0 核心二进制。首次打开桌面端如未检测到本机核心，将弹出 **AGPL-3.0 协议知情提示窗**，经用户确认后自动下载对应平台的官方 `v0.7.0` 预编译包并校验 `.sha256` 落盘到 `~/.clinical-os/bin/`；也可直接选择本机已有可执行文件（或放在同级目录 / `PATH` 中），或连接远程 `clinical-os` 服务地址。
 - **桌面端构建额外依赖**：Rust 稳定版工具链（`cargo` / `rustc`）与对应平台 Tauri 2 系统库（Linux 见 `.github/workflows/ci-release.yml`）
+- **macOS 特别说明（实验性 · 未公证）**：当前 macOS 桌面包与核心二进制由 GitHub Actions 自动构建，尚未经过 Apple 公证（Notarization）。首次打开若被系统拦截，请在终端执行 `xattr -cr` 或前往「系统设置 → 隐私与安全性」中点击允许运行。
 
 ---
 
@@ -75,7 +76,7 @@ npm run tauri:build
 # TypeScript 严格类型检查
 npm run typecheck
 
-# 架构与 UI 不变量红线审查（含零硬编码色、禁库、Rust <= 300 LOC 检查）
+# 架构与 UI 不变量红线审查（含零硬编码色、禁库、Rust <= 420 LOC 检查）
 npm run check:redlines
 
 # 前端单元测试（Vitest + Testing Library）
@@ -123,7 +124,17 @@ npm run build
 │   ├── state/                  # 按会话隔离的状态树与门禁/用量计算
 │   ├── styles/                 # Design Tokens、素纸基础样式与胶囊样式
 │   └── transport/              # 强类型 HTTP/SSE 协议客户端
-├── src-tauri/                  # 极薄 Tauri 2 Rust 桌面壳（<= 300 非测试 LOC）
+├── src-tauri/                  # 极薄 Tauri 2 Rust 桌面壳（<= 420 非测试 LOC）
 ├── scripts/                    # 红线审查与真实后端端到端验收脚本
 └── .github/workflows/          # Windows / macOS / Linux 三端校验与构建 CI
 ```
+
+---
+
+## 开源协议、协议隔离与商标声明
+
+Copyright (C) 2026 **wangjirong670**。
+
+- **本仓库（Clinical-OS Studio）**：采用 **Apache License 2.0**（见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)）开源。允许基于内置三层白标底座进行二次开发与定制，**所有二次分发或衍生作品必须依照 Apache-2.0 第 4(d) 条保留 [`NOTICE`](NOTICE) 中的原作者署名与来源声明**。
+- **核心运行时协议隔离**：本仓库不捆绑、不静态链接 `Clinical-OS` 核心引擎。独立下载、运行、修改或以网络服务部署 [`Clinical-OS`](https://github.com/wangjirong670/Clinical-OS) 核心二进制均受 **`AGPL-3.0-only`** 协议（或来自 `wangjirong670` 的商业授权）约束。
+- **商标边界**：「Clinical-OS」与「Clinical-OS Studio」为维护者产品名称，Apache-2.0 不授予商标背书许可；白标定制或核心商业授权请通过核心仓库维护者渠道联系。

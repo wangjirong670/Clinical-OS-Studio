@@ -1,7 +1,13 @@
 {
   "name": "clinical-os-studio",
   "version": "0.1.0",
-  "private": true,
+  "license": "Apache-2.0",
+  "author": "wangjirong670",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wangjirong670/Clinical-OS-Studio.git"
+  },
+  "homepage": "https://github.com/wangjirong670/Clinical-OS-Studio#readme",
   "type": "module",
   "scripts": {
     "dev": "vite",

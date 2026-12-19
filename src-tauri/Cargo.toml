@@ -2,6 +2,9 @@
 name = "clinical-os-studio"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
+authors = ["wangjirong670"]
+repository = "https://github.com/wangjirong670/Clinical-OS-Studio"
 description = "Thin desktop shell for Clinical-OS Studio"
 
 [lib]
