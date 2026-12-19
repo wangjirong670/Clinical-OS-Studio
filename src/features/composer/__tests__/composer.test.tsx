@@ -680,10 +680,15 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     });
 
     render(<App />);
-    const effortSlider = await screen.findByRole('slider', { name: '思考强度' });
-    expect(effortSlider).not.toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(within(effortSlider).getByRole('button', { name: '关' }));
+    const effortTrigger = await screen.findByRole('button', { name: '思考强度' });
+    expect(effortTrigger).toBeEnabled();
+    fireEvent.click(effortTrigger);
+
+    const effortDialog = await screen.findByRole('dialog', { name: '调节思考强度' });
+    const effortSlider = within(effortDialog).getByRole('slider', { name: '思考强度滑条' });
+    fireEvent.click(within(effortSlider).getByRole('button', { name: '关闭' }));
     expect(effortSlider).toHaveAttribute('data-effort', 'off');
+    expect(effortTrigger).toHaveTextContent('思考 · 关');
 
     const textarea = screen.getByLabelText('消息输入框');
     fireEvent.change(textarea, { target: { value: '简单回答即可' } });

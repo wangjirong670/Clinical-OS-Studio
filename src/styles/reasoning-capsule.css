@@ -49,22 +49,22 @@
 }
 
 .reasoning-capsule--compact {
-  height: 26px;
-  min-width: 196px;
-  padding: 0 4px;
+  height: 28px;
+  min-width: 220px;
+  padding: 0;
 }
 
 .reasoning-capsule--full {
   height: 36px;
   width: 100%;
-  padding: 0 6px;
+  padding: 0;
 }
 
 /* Flowing fill bar inside the capsule */
 .reasoning-capsule__fill {
   position: absolute;
   inset: 1px auto 1px 1px;
-  width: calc(var(--capsule-fill, 0%) - 2px);
+  width: max(0px, calc(var(--capsule-fill, 0%) - 2px));
   max-width: calc(100% - 2px);
   min-width: 0;
   border-radius: 9999px;

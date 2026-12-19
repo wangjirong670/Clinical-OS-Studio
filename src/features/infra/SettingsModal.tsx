@@ -322,9 +322,9 @@ export function SettingsModal({
                 />
                 <section className="infra-section" aria-label="模型服务设置">
                   <div className="infra-section-header">
-                    <h4 className="infra-section-title">当前生效配置（直接编辑）</h4>
+                    <h4 className="infra-section-title">当前模型配置</h4>
                     <span className="infra-muted">
-                      直接保存会保留已存档案，并解除当前激活档案绑定
+                      直接修改并保存当前模型（不会改动上方已保存列表）
                     </span>
                   </div>
                   <ProviderConfigForm

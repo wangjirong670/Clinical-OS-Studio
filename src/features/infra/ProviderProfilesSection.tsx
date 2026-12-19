@@ -10,7 +10,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { ReasoningEffortCapsule } from '../../components/ReasoningEffortCapsule';
 import { ApiError } from '../../transport/client';
 import {
   deleteProviderProfile,
@@ -471,11 +470,9 @@ export function ProviderProfilesSection({
     <section className="infra-section" aria-label="多模型档案管理">
       <div className="infra-section-header">
         <div className="flex flex-wrap items-center gap-2">
-          <h4 className="infra-section-title">已保存的模型档案</h4>
-          {activeProfile ? (
-            <span className="infra-chip">当前激活：{activeProfile.name}</span>
-          ) : (
-            <span className="infra-chip">自定义 / 未绑定档案</span>
+          <h4 className="infra-section-title">已保存的模型</h4>
+          {activeProfile && (
+            <span className="infra-chip">当前使用：{activeProfile.name}</span>
           )}
         </div>
         {!locked && (
@@ -487,7 +484,7 @@ export function ProviderProfilesSection({
                 onClick={() => openCreateEditor(currentConfig)}
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                存当前为档案
+                保存当前配置
               </button>
             )}
             <button
@@ -496,7 +493,7 @@ export function ProviderProfilesSection({
               onClick={() => openCreateEditor(null)}
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              新建档案
+              新增模型
             </button>
           </div>
         )}
@@ -539,7 +536,7 @@ export function ProviderProfilesSection({
 
       {profiles.length === 0 ? (
         <p className="infra-muted">
-          尚未保存任何模型档案。新建多个供应商配置后，可在设置页或输入框底部一键切换，密钥仅由本机后端加密/本地托管，前端不留存明文。
+          尚未保存其他模型配置。添加多个供应商模型后，可在对话框左下角一键切换，密钥仅由本机后端托管。
         </p>
       ) : (
         <ul className="infra-list" aria-label="已保存模型档案列表">
@@ -931,21 +928,31 @@ export function ProviderProfilesSection({
           </div>
 
           <div className="infra-field">
-            <span className="infra-label">档案默认思考强度</span>
-            <ReasoningEffortCapsule
-              ariaLabel="档案默认思考强度"
-              size="full"
-              showCaption
-              value={editor.reasoningEffort}
-              ignoredNotice={
-                editor.provider === 'anthropic-messages'
-                  ? '当前协议（Anthropic Messages）安全忽略思考强度设置。'
-                  : null
+            <label htmlFor="profile-editor-reasoning" className="infra-label">
+              默认思考强度
+            </label>
+            <select
+              id="profile-editor-reasoning"
+              className="infra-select"
+              value={editor.reasoningEffort ?? ''}
+              disabled={editor.provider === 'anthropic-messages'}
+              onChange={(e) =>
+                setEditor((prev) =>
+                  prev ? { ...prev, reasoningEffort: normalizeEffort(e.target.value) } : prev,
+                )
               }
-              onChange={(next) =>
-                setEditor((prev) => (prev ? { ...prev, reasoningEffort: next } : prev))
-              }
-            />
+            >
+              <option value="">默认（跟随上游模型）</option>
+              <option value="off">关闭</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+            </select>
+            {editor.provider === 'anthropic-messages' && (
+              <p className="infra-muted">
+                当前协议（Anthropic Messages）安全忽略思考强度设置。
+              </p>
+            )}
           </div>
 
           {formError && (

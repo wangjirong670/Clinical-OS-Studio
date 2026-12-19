@@ -1,7 +1,6 @@
 import {
   ArrowUp,
   Check,
-  ChevronDown,
   FolderUp,
   Paperclip,
   Plus,
@@ -166,6 +165,13 @@ const COMPOSER_PROVIDER_LABELS: Record<ProviderKind, string> = {
   mock: 'Mock',
 };
 
+const COMPOSER_EFFORT_SHORT: Record<ReasoningEffort, string> = {
+  off: '关',
+  low: '低',
+  medium: '中',
+  high: '高',
+};
+
 export function Composer({
   baseUrl,
   activeCaseId,
@@ -211,6 +217,7 @@ export function Composer({
   const folderInputRef = useRef<HTMLInputElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
+  const effortMenuRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
   const dragDepthRef = useRef(0);
 
@@ -219,6 +226,7 @@ export function Composer({
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [effortMenuOpen, setEffortMenuOpen] = useState(false);
   const [switchingProfileId, setSwitchingProfileId] = useState<string | null>(null);
   const [modelSwitchNotice, setModelSwitchNotice] = useState<string | null>(null);
   const [modelSwitchError, setModelSwitchError] = useState<{
@@ -295,6 +303,26 @@ export function Composer({
       window.removeEventListener('keydown', handleKey);
     };
   }, [modelMenuOpen]);
+
+  useEffect(() => {
+    if (!effortMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (effortMenuRef.current && !effortMenuRef.current.contains(e.target as Node)) {
+        setEffortMenuOpen(false);
+      }
+    };
+    const handleKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEffortMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [effortMenuOpen]);
 
   const effectiveCursor = Math.min(cursorPos, composer.draft.length);
   const trigger = useMemo(
@@ -960,7 +988,7 @@ export function Composer({
                       setModelMenuOpen((v) => !v);
                       setModelSwitchError(null);
                     }}
-                    className="inline-flex max-w-[190px] items-center gap-1 rounded-full px-2 py-0.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                    className="inline-flex max-w-[190px] items-center rounded-full px-2 py-0.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
                     style={{
                       color: 'var(--ink-secondary)',
                       backgroundColor: modelMenuOpen ? 'var(--bg-selection)' : 'transparent',
@@ -969,7 +997,6 @@ export function Composer({
                     <span className="truncate">
                       {activeProfile ? activeProfile.name : modelName || '选择模型'}
                     </span>
-                    <ChevronDown className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
                   </button>
 
                   {modelMenuOpen && (
@@ -988,29 +1015,35 @@ export function Composer({
                         className="mb-1 flex items-center justify-between px-2 py-1 text-[11px]"
                         style={{ color: 'var(--ink-muted)' }}
                       >
-                        <span>模型档案</span>
-                        {composer.isStreaming && <span>切换将于下轮生效</span>}
+                        <span>切换模型</span>
+                        {composer.isStreaming && <span>下轮生效</span>}
                       </div>
 
                       {!activeProfile && modelName && (
                         <div
-                          className="mb-1 px-2 py-1 text-[11px]"
+                          className="mb-1 flex items-center justify-between gap-2 px-2 py-1.5 text-xs"
                           style={{
-                            color: 'var(--ink-secondary)',
+                            color: 'var(--ink-primary)',
                             backgroundColor: 'var(--bg-surface)',
                             borderRadius: 'var(--radius-sm)',
                           }}
                         >
-                          当前：{modelName}（未绑定档案）
+                          <span className="truncate font-medium">{modelName}</span>
+                          <span
+                            className="shrink-0 text-[10px]"
+                            style={{ color: 'var(--ink-muted)' }}
+                          >
+                            当前
+                          </span>
                         </div>
                       )}
 
                       {providerProfiles.length === 0 ? (
                         <p
-                          className="px-2 py-2 text-[11px]"
+                          className="px-2 py-1.5 text-[11px]"
                           style={{ color: 'var(--ink-muted)' }}
                         >
-                          暂无已保存档案，可在模型设置中保存多个供应商配置以便一键切换。
+                          还没有保存其他模型，去设置里添加后即可在此一键切换。
                         </p>
                       ) : (
                         <div className="max-h-56 space-y-0.5 overflow-y-auto">
@@ -1094,7 +1127,7 @@ export function Composer({
                             }}
                           >
                             <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>管理模型档案…</span>
+                            <span>管理模型配置…</span>
                           </button>
                         </div>
                       )}
@@ -1112,17 +1145,65 @@ export function Composer({
                 )
               ))}
 
-            <ReasoningEffortCapsule
-              ariaLabel="思考强度"
-              size="compact"
-              value={isAnthropic ? null : effortOverride}
-              defaultEffort={defaultReasoningEffort}
-              disabled={composer.isStreaming || disabledReadOnly}
-              ignoredNotice={
-                isAnthropic ? '当前协议（Anthropic Messages）安全忽略思考强度' : null
-              }
-              onChange={setEffortOverride}
-            />
+            <div ref={effortMenuRef} className="relative">
+              <button
+                type="button"
+                aria-label="思考强度"
+                aria-haspopup="dialog"
+                aria-expanded={effortMenuOpen}
+                disabled={composer.isStreaming || disabledReadOnly || isAnthropic}
+                title={
+                  isAnthropic
+                    ? '当前协议（Anthropic Messages）安全忽略思考强度'
+                    : '点击调节本轮对话思考强度'
+                }
+                onClick={() => setEffortMenuOpen((v) => !v)}
+                className="inline-flex items-center rounded-full px-2 py-0.5 text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                style={{
+                  color: effortOverride ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                  backgroundColor: effortMenuOpen ? 'var(--bg-selection)' : 'transparent',
+                }}
+              >
+                {isAnthropic
+                  ? '思考 · 协议忽略'
+                  : effortOverride
+                    ? `思考 · ${COMPOSER_EFFORT_SHORT[effortOverride]}`
+                    : defaultReasoningEffort
+                      ? `思考 · 默认(${COMPOSER_EFFORT_SHORT[defaultReasoningEffort]})`
+                      : '思考 · 默认'}
+              </button>
+
+              {effortMenuOpen && !isAnthropic && (
+                <div
+                  role="dialog"
+                  aria-label="调节思考强度"
+                  className="absolute bottom-full left-0 z-30 mb-1.5 w-72 p-3"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 'var(--radius-md)',
+                    boxShadow: 'var(--shadow-popover)',
+                  }}
+                >
+                  <div
+                    className="mb-2 flex items-center justify-between text-[11px]"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    <span>思考强度</span>
+                    <span>拖动或点击切换</span>
+                  </div>
+                  <ReasoningEffortCapsule
+                    ariaLabel="思考强度滑条"
+                    size="full"
+                    showCaption
+                    value={effortOverride}
+                    defaultEffort={defaultReasoningEffort}
+                    disabled={composer.isStreaming || disabledReadOnly}
+                    onChange={setEffortOverride}
+                  />
+                </div>
+              )}
+            </div>
 
             <ContextRing
               usage={composer.usage}
