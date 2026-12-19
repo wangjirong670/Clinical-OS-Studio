@@ -77,7 +77,11 @@ export function ProviderConfigForm({
     () => initialConfig?.base_url || defaultBaseUrlForProvider(normalizeProviderKind(initialConfig?.provider)),
   );
   const [apiKeyMode, setApiKeyMode] = useState<'key' | 'env'>(() =>
-    initialConfig?.api_key_env ? 'env' : 'key',
+    initialConfig?.api_key_source === 'override'
+      ? 'key'
+      : initialConfig?.api_key_env
+        ? 'env'
+        : 'key',
   );
   const [apiKey, setApiKey] = useState('');
   const [apiKeyEnv, setApiKeyEnv] = useState(() => initialConfig?.api_key_env ?? '');
@@ -130,6 +134,11 @@ export function ProviderConfigForm({
         : ['text'],
     );
     setReasoningEffort(normalizeReasoningEffort(initialConfig.reasoning_effort));
+    if (initialConfig.api_key_source === 'override') {
+      setApiKeyMode('key');
+    } else if (initialConfig.api_key_env) {
+      setApiKeyMode('env');
+    }
     if (initialConfig.api_key_env) {
       setApiKeyEnv(initialConfig.api_key_env);
     }
@@ -221,15 +230,15 @@ export function ProviderConfigForm({
       setSaveError('最大输出长度必须为正整数');
       return;
     }
-    if (!Number.isFinite(parsedCompactPct) || parsedCompactPct < 10 || parsedCompactPct > 99) {
-      setSaveError('自动压缩阈值建议设置在 10 到 99 之间');
+    if (!Number.isFinite(parsedCompactPct) || parsedCompactPct < 10 || parsedCompactPct > 95) {
+      setSaveError('自动压缩阈值必须在 10 到 95 之间');
       return;
     }
     if (
       parsedContextWindow !== undefined &&
-      (!Number.isFinite(parsedContextWindow) || parsedContextWindow <= 0)
+      (!Number.isFinite(parsedContextWindow) || parsedContextWindow < 1024)
     ) {
-      setSaveError('上下文窗口长度必须为正整数');
+      setSaveError('上下文窗口长度不能小于 1024 tokens');
       return;
     }
 
