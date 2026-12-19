@@ -69,7 +69,7 @@ function makePreview(
     report,
     proposal_draft: null,
     main_history: [],
-    default_confirmed_by: '24402',
+    default_confirmed_by: 'clinician-demo',
     default_occurred_at: '2026-12-18T10:00:00Z',
   };
 }
