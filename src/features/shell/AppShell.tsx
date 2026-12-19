@@ -116,6 +116,8 @@ export function AppShell() {
         isDesktop={ws.isDesktop}
         managedBackend={ws.managedBackend}
         onRestartLocalBackend={ws.isDesktop ? ws.restartLocalBackend : undefined}
+        onInstallLocalBackend={ws.isDesktop ? ws.installLocalBackend : undefined}
+        onSelectLocalBackendBinary={ws.isDesktop ? ws.selectLocalBackendBinary : undefined}
         onUseManagedBackend={ws.isDesktop ? ws.useManagedBackend : undefined}
       />
     );

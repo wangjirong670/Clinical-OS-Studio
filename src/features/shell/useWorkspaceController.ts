@@ -7,8 +7,11 @@ import {
 } from '../../config/connection';
 import {
   getManagedBackendStatus,
+  installManagedBackend,
   isTauriDesktop,
+  pickExecutableFile,
   restartManagedBackend,
+  useLocalBackendBinary,
   type ManagedBackendStatus,
 } from '../../desktop/bridge';
 import { makeDraftBranchName, pickDefaultWorkBranch } from '../../state/branching';
@@ -211,21 +214,19 @@ export function useWorkspaceController() {
     [dispatch],
   );
 
-  const bootedRef = useRef(false);
-
   useEffect(() => {
-    if (bootedRef.current) return;
-    bootedRef.current = true;
+    let cancelled = false;
 
     if (!isDesktop) {
-      void connectToBackend(baseUrl);
-      return;
+      void connectToBackend(resolveBaseUrl());
+      return () => {
+        cancelled = true;
+      };
     }
 
     const envUrl = (import.meta.env?.VITE_CLINICAL_OS_URL as string | undefined)?.trim();
     const hasExplicitOverride = Boolean(envUrl || getStoredBaseUrlOverride());
 
-    let cancelled = false;
     void (async () => {
       try {
         const status = await getManagedBackendStatus();
@@ -278,7 +279,7 @@ export function useWorkspaceController() {
     return () => {
       cancelled = true;
     };
-  }, [baseUrl, connectToBackend, isDesktop]);
+  }, [connectToBackend, isDesktop]);
 
   const reconnect = useCallback(
     (nextRawUrl: string) => {
@@ -372,6 +373,56 @@ export function useWorkspaceController() {
       return failed;
     }
   }, [connectToBackend, isDesktop, usingManagedBackend]);
+
+  const applyManagedBackendResult = useCallback(
+    (status: ManagedBackendStatus, fallbackError: string) => {
+      setManagedBackend(status);
+      setUsingManagedBackend(true);
+      if (status.url) {
+        clearStoredBaseUrlOverride();
+        setBaseUrl(status.url);
+        void connectToBackend(status.url);
+      } else {
+        setConnectionStatus('offline');
+        setConnectionError({
+          message: status.error || fallbackError,
+          isIncompatible: false,
+        });
+      }
+      return status;
+    },
+    [connectToBackend],
+  );
+
+  const installLocalBackend = useCallback(async (): Promise<ManagedBackendStatus | null> => {
+    if (!isDesktop) return null;
+    try {
+      const status = await installManagedBackend();
+      return applyManagedBackendResult(status, '下载并启动核心服务失败');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '下载并启动核心服务失败';
+      return applyManagedBackendResult(
+        { managed: false, url: null, pid: null, bin_path: null, error: message },
+        message,
+      );
+    }
+  }, [applyManagedBackendResult, isDesktop]);
+
+  const selectLocalBackendBinary = useCallback(async (): Promise<ManagedBackendStatus | null> => {
+    if (!isDesktop) return null;
+    const picked = await pickExecutableFile('选择本机 clinical-os 可执行文件');
+    if (!picked) return null;
+    try {
+      const status = await useLocalBackendBinary(picked);
+      return applyManagedBackendResult(status, '启动所选本机核心失败');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '启动所选本机核心失败';
+      return applyManagedBackendResult(
+        { managed: false, url: null, pid: null, bin_path: null, error: message },
+        message,
+      );
+    }
+  }, [applyManagedBackendResult, isDesktop]);
 
   const loadBranchContext = useCallback(
     async (
@@ -1126,6 +1177,8 @@ export function useWorkspaceController() {
     reconnect,
     useManagedBackend,
     restartLocalBackend,
+    installLocalBackend,
+    selectLocalBackendBinary,
     refreshProviderAndHealth,
     switchProviderProfile,
     refreshWorkspaceStatus,

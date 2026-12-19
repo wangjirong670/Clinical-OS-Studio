@@ -171,6 +171,7 @@ export interface ProviderProbeInput {
   api_key_env?: string;
   api_key?: string;
   model?: string;
+  profile_id?: string;
 }
 
 export interface ProviderProbeResult {

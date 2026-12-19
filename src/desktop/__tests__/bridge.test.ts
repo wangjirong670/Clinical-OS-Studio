@@ -3,11 +3,14 @@ import defaultCapabilities from '../../../src-tauri/capabilities/default.json';
 import tauriConf from '../../../src-tauri/tauri.conf.json';
 import {
   getManagedBackendStatus,
+  installManagedBackend,
   isMacDesktop,
   isTauriDesktop,
   pickDirectory,
+  pickExecutableFile,
   restartManagedBackend,
   syncDesktopWindowTheme,
+  useLocalBackendBinary,
 } from '../bridge';
 
 const mockInvoke = vi.fn();
@@ -155,5 +158,42 @@ describe('desktop bridge (Web fallback & Tauri 2 IPC)', () => {
 
     expect(tauriConf.app.windows[0]?.dragDropEnabled).toBe(false);
     expect(defaultCapabilities.permissions).toContain('core:window:allow-set-theme');
+  });
+
+  it('calls Tauri IPC for AGPL core download, local executable picker, and custom local binary', async () => {
+    win.__TAURI_INTERNALS__ = {};
+    mockInvoke.mockResolvedValueOnce({
+      managed: true,
+      url: 'http://127.0.0.1:49203',
+      pid: 5511,
+      bin_path: 'C:\\Users\\doc\\.clinical-os\\bin\\clinical-os.exe',
+      error: null,
+    });
+    mockDialogOpen.mockResolvedValueOnce('D:\\Tools\\clinical-os.exe');
+    mockInvoke.mockResolvedValueOnce({
+      managed: true,
+      url: 'http://127.0.0.1:49204',
+      pid: 5512,
+      bin_path: 'D:\\Tools\\clinical-os.exe',
+      error: null,
+    });
+
+    const installed = await installManagedBackend();
+    expect(mockInvoke).toHaveBeenNthCalledWith(1, 'install_managed_backend');
+    expect(installed.url).toBe('http://127.0.0.1:49203');
+
+    const picked = await pickExecutableFile('选择本机 clinical-os 可执行文件');
+    expect(picked).toBe('D:\\Tools\\clinical-os.exe');
+    expect(mockDialogOpen).toHaveBeenCalledWith({
+      directory: false,
+      multiple: false,
+      title: '选择本机 clinical-os 可执行文件',
+    });
+
+    const custom = await useLocalBackendBinary('D:\\Tools\\clinical-os.exe');
+    expect(mockInvoke).toHaveBeenNthCalledWith(2, 'use_local_backend_bin', {
+      path: 'D:\\Tools\\clinical-os.exe',
+    });
+    expect(custom.url).toBe('http://127.0.0.1:49204');
   });
 });

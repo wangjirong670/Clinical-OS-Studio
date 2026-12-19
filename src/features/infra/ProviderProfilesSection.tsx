@@ -333,6 +333,10 @@ export function ProviderProfilesSection({
           model: editor.model.trim() || undefined,
           api_key: !editor.clearApiKey && editor.apiKey.trim() ? editor.apiKey.trim() : undefined,
           api_key_env: editor.apiKeyEnv.trim() || undefined,
+          profile_id:
+            editor.mode === 'edit' && !editor.clearApiKey && editor.profileId.trim()
+              ? editor.profileId.trim()
+              : undefined,
         },
         baseUrl,
       );

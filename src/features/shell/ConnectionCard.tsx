@@ -1,8 +1,13 @@
-import { AlertTriangle, RefreshCw, Terminal, WifiOff } from 'lucide-react';
+import { AlertTriangle, Download, ExternalLink, FolderOpen, RefreshCw, ShieldCheck, Terminal, WifiOff } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { getBrandingConfig } from '../../config/branding';
 import { DEFAULT_BASE_URL, isInsecureRemoteHttp } from '../../config/connection';
-import type { ManagedBackendStatus } from '../../desktop/bridge';
+import {
+  CORE_LICENSE_URL,
+  CORE_RELEASE_VERSION,
+  CORE_REPO_URL,
+  type ManagedBackendStatus,
+} from '../../desktop/bridge';
 import type { ProviderConfig } from '../../transport/types';
 import { ProviderSetupCard } from '../infra/ProviderSetupCard';
 import type { ConnectionErrorInfo } from './useWorkspaceController';
@@ -15,6 +20,8 @@ export interface ConnectionCardProps {
   isDesktop?: boolean;
   managedBackend?: ManagedBackendStatus | null;
   onRestartLocalBackend?: () => Promise<unknown> | void;
+  onInstallLocalBackend?: () => Promise<ManagedBackendStatus | null> | void;
+  onSelectLocalBackendBinary?: () => Promise<ManagedBackendStatus | null> | void;
   onUseManagedBackend?: () => Promise<unknown> | void;
   /** When backend is online but non-mock provider has no API key configured. */
   showProviderSetup?: boolean;
@@ -32,6 +39,8 @@ export function ConnectionCard({
   isDesktop = false,
   managedBackend = null,
   onRestartLocalBackend,
+  onInstallLocalBackend,
+  onSelectLocalBackendBinary,
   onUseManagedBackend,
   showProviderSetup = false,
   providerConfig = null,
@@ -41,11 +50,54 @@ export function ConnectionCard({
 }: ConnectionCardProps) {
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [restartingLocal, setRestartingLocal] = useState(false);
+  const [installingCore, setInstallingCore] = useState(false);
+  const [pickingLocalBin, setPickingLocalBin] = useState(false);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const [consentDismissed, setConsentDismissed] = useState(false);
   const branding = getBrandingConfig();
 
   useEffect(() => {
     setDraftUrl(baseUrl);
   }, [baseUrl]);
+
+  const isCoreMissing = Boolean(
+    isDesktop &&
+      onInstallLocalBackend &&
+      managedBackend &&
+      !managedBackend.managed &&
+      !managedBackend.url &&
+      !managedBackend.bin_path &&
+      managedBackend.error,
+  );
+  const showConsentModal = isCoreMissing && !consentDismissed;
+
+  const handleInstallCore = async () => {
+    if (!onInstallLocalBackend || installingCore) return;
+    setInstallingCore(true);
+    setInstallError(null);
+    try {
+      const result = await onInstallLocalBackend();
+      if (result && !result.url) {
+        setInstallError(result.error || '下载或启动核心失败，请检查网络后重试。');
+      }
+    } finally {
+      setInstallingCore(false);
+    }
+  };
+
+  const handlePickLocalBin = async () => {
+    if (!onSelectLocalBackendBinary || pickingLocalBin) return;
+    setPickingLocalBin(true);
+    setInstallError(null);
+    try {
+      const result = await onSelectLocalBackendBinary();
+      if (result && !result.url) {
+        setInstallError(result.error || '所选文件未能正常启动核心服务。');
+      }
+    } finally {
+      setPickingLocalBin(false);
+    }
+  };
 
   if (showProviderSetup) {
     return (
@@ -164,6 +216,22 @@ export function ConnectionCard({
               />
               {restartingLocal ? '正在启动…' : '重试启动本机服务'}
             </button>
+            {isCoreMissing && (
+              <button
+                type="button"
+                disabled={installingCore}
+                onClick={() => setConsentDismissed(false)}
+                className="inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-opacity disabled:opacity-50"
+                style={{
+                  backgroundColor: 'var(--ink-primary)',
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--bg-elevated)',
+                }}
+              >
+                <Download className="h-3 w-3" aria-hidden="true" />
+                下载官方核心（AGPL-3.0）
+              </button>
+            )}
           </div>
         )}
 
@@ -289,6 +357,159 @@ export function ConnectionCard({
           </pre>
         </div>
       </section>
+
+      {showConsentModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="首次运行：下载 Clinical-OS 核心引擎"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6"
+          style={{ backgroundColor: 'var(--bg-overlay, var(--bg-canvas))' }}
+        >
+          <div
+            className="w-full max-w-[480px] p-6"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-hairline)',
+              borderRadius: 'var(--radius-lg)',
+              boxShadow: 'var(--shadow-composer)',
+              color: 'var(--ink-primary)',
+            }}
+          >
+            <div className="mb-4 flex items-start gap-3">
+              <div
+                className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: 'var(--bg-selection)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <p className="text-xs tracking-wide" style={{ color: 'var(--ink-muted)' }}>
+                  {branding.appName} · 首次运行引导
+                </p>
+                <h2 className="text-base font-medium">
+                  下载 Clinical-OS 核心引擎（{CORE_RELEASE_VERSION}）
+                </h2>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+                  {branding.appName}（Apache-2.0）默认不捆绑后端核心二进制。确认同意后，将从官方
+                  GitHub Release 下载对应平台的 {CORE_RELEASE_VERSION} 核心并校验 SHA-256，安装到本机
+                  <code className="mx-1" style={{ fontFamily: 'var(--font-mono)' }}>
+                    ~/.clinical-os/bin/
+                  </code>
+                  后自动启动。
+                </p>
+              </div>
+            </div>
+
+            <div
+              className="mb-4 space-y-2 p-3.5 text-xs leading-relaxed"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--ink-secondary)',
+              }}
+            >
+              <p className="font-medium" style={{ color: 'var(--ink-primary)' }}>
+                核心运行时开源协议提示（AGPL-3.0-only）
+              </p>
+              <p>
+                即将下载的 <strong>Clinical-OS Core</strong> 独立采用{' '}
+                <strong>GNU Affero General Public License v3.0 only（AGPL-3.0-only）</strong>
+                开源：个人/研究本地使用免费；若对其进行修改或作为网络服务对外提供交互，须遵守
+                AGPL-3.0 开源义务或另行取得维护者商业授权。
+              </p>
+              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                <a
+                  href={CORE_LICENSE_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 underline"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
+                  查看 AGPL-3.0 全文
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+                <a
+                  href={CORE_REPO_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 underline"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
+                  官方核心仓库
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+
+            {installError && (
+              <p
+                role="alert"
+                className="mb-4 px-3 py-2 text-xs leading-relaxed"
+                style={{
+                  backgroundColor: 'var(--color-fail-bg)',
+                  border: '1px solid var(--color-fail-border)',
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--color-fail)',
+                }}
+              >
+                {installError}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                disabled={installingCore || pickingLocalBin}
+                onClick={() => void handleInstallCore()}
+                className="inline-flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium transition-opacity disabled:opacity-50"
+                style={{
+                  backgroundColor: 'var(--ink-primary)',
+                  color: 'var(--bg-elevated)',
+                  borderRadius: 'var(--radius-sm)',
+                }}
+              >
+                {installingCore ? (
+                  <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                {installingCore
+                  ? `正在下载并校验 ${CORE_RELEASE_VERSION} 核心…`
+                  : `同意 AGPL-3.0 并自动下载核心（${CORE_RELEASE_VERSION}）`}
+              </button>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                {onSelectLocalBackendBinary && (
+                  <button
+                    type="button"
+                    disabled={installingCore || pickingLocalBin}
+                    onClick={() => void handlePickLocalBin()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 transition-opacity disabled:opacity-50"
+                    style={{ color: 'var(--ink-secondary)' }}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    {pickingLocalBin ? '正在启动所选文件…' : '选择本机已有 clinical-os 文件'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={installingCore}
+                  onClick={() => setConsentDismissed(true)}
+                  className="ml-auto px-2.5 py-1.5 transition-opacity disabled:opacity-50"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  连接远程服务地址
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

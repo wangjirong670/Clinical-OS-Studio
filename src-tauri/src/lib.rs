@@ -13,6 +13,24 @@ fn restart_managed_backend(state: tauri::State<'_, ManagedBackend>) -> ManagedBa
     state.restart()
 }
 
+#[tauri::command]
+async fn install_managed_backend(
+    state: tauri::State<'_, ManagedBackend>,
+) -> Result<ManagedBackendStatus, String> {
+    let backend = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || backend.install_official_and_start())
+        .await
+        .map_err(|e| format!("安装任务异常中断：{e}"))
+}
+
+#[tauri::command]
+fn use_local_backend_bin(
+    state: tauri::State<'_, ManagedBackend>,
+    path: String,
+) -> ManagedBackendStatus {
+    state.use_local_bin(&path)
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(ManagedBackend::new())
@@ -27,7 +45,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_managed_backend_status,
-            restart_managed_backend
+            restart_managed_backend,
+            install_managed_backend,
+            use_local_backend_bin
         ])
         .build(tauri::generate_context!())
         .expect("error while building Clinical-OS Studio");

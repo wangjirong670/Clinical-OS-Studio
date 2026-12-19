@@ -651,11 +651,15 @@ describe('M2 archive, source mount & system REST clients', () => {
         provider: 'anthropic-messages',
         base_url: 'https://api.anthropic.com',
         api_key: 'sk-test',
+        profile_id: 'standby-claude',
       },
       BASE,
     );
     expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/provider/probe`);
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      profile_id: 'standby-claude',
+    });
     expect(probe.reachable).toBe(true);
 
     fetchMock.mockResolvedValueOnce(

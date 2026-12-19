@@ -1,3 +1,9 @@
+import { invoke } from '@tauri-apps/api/core';
+
+export const CORE_RELEASE_VERSION = 'v0.7.0';
+export const CORE_REPO_URL = 'https://github.com/wangjirong670/Clinical-OS';
+export const CORE_LICENSE_URL = 'https://github.com/wangjirong670/Clinical-OS/blob/main/LICENSE';
+
 export interface ManagedBackendStatus {
   managed: boolean;
   url: string | null;
@@ -43,7 +49,6 @@ export async function getManagedBackendStatus(): Promise<ManagedBackendStatus> {
   if (!isTauriDesktop()) {
     return { ...UNMANAGED_STATUS };
   }
-  const { invoke } = await import('@tauri-apps/api/core');
   return invoke<ManagedBackendStatus>('get_managed_backend_status');
 }
 
@@ -55,8 +60,53 @@ export async function restartManagedBackend(): Promise<ManagedBackendStatus> {
   if (!isTauriDesktop()) {
     return { ...UNMANAGED_STATUS };
   }
-  const { invoke } = await import('@tauri-apps/api/core');
   return invoke<ManagedBackendStatus>('restart_managed_backend');
+}
+
+/**
+ * Downloads the pinned official AGPL-3.0 clinical-os core binary (after user consent),
+ * verifies its SHA-256 checksum, installs into ~/.clinical-os/bin/, and starts it.
+ */
+export async function installManagedBackend(): Promise<ManagedBackendStatus> {
+  if (!isTauriDesktop()) {
+    return { ...UNMANAGED_STATUS };
+  }
+  return invoke<ManagedBackendStatus>('install_managed_backend');
+}
+
+/**
+ * Points the Tauri desktop host at an existing local clinical-os executable and starts it.
+ */
+export async function useLocalBackendBinary(path: string): Promise<ManagedBackendStatus> {
+  if (!isTauriDesktop()) {
+    return { ...UNMANAGED_STATUS };
+  }
+  return invoke<ManagedBackendStatus>('use_local_backend_bin', { path });
+}
+
+/**
+ * Opens a native OS file picker dialog via @tauri-apps/plugin-dialog.
+ * Returns null when cancelled or when running in a plain browser.
+ */
+export async function pickExecutableFile(title?: string): Promise<string | null> {
+  if (!isTauriDesktop()) {
+    return null;
+  }
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const selected: unknown = await open({
+    directory: false,
+    multiple: false,
+    title,
+  });
+  if (typeof selected === 'string') {
+    const trimmed = selected.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(selected) && typeof selected[0] === 'string') {
+    const trimmed = selected[0].trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  return null;
 }
 
 /**

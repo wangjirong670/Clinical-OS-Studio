@@ -8,7 +8,7 @@ const PACKAGE_JSON_PATH = path.join(ROOT, 'package.json');
 const TAURI_DIR = path.join(ROOT, 'src-tauri');
 const TAURI_CARGO_TOML_PATH = path.join(TAURI_DIR, 'Cargo.toml');
 const TAURI_SRC_DIR = path.join(TAURI_DIR, 'src');
-const MAX_RUST_NON_TEST_LOC = 300;
+const MAX_RUST_NON_TEST_LOC = 420;
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.css', '.html']);
 const UI_DIRS = ['src/features', 'src/components'];

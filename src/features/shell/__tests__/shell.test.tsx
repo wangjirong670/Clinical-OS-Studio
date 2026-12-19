@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest';
+import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../../App';
@@ -1063,5 +1064,97 @@ describe('S3 AppShell & ConnectionCard', () => {
     fireEvent.click(caseBtn);
     expect(caseBtn).toHaveAttribute('aria-expanded', 'true');
     expect(await screen.findByRole('button', { name: 'zhang-draft-s1' })).toBeInTheDocument();
+  });
+
+  it('desktop mode shows AGPL-3.0 consent modal when core is missing and installs on user consent', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    const installedUrl = 'http://127.0.0.1:54410';
+
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'get_managed_backend_status') {
+        return {
+          managed: false,
+          url: null,
+          pid: null,
+          bin_path: null,
+          error: '未在本机找到 clinical-os 可执行文件，请先安装或切换到远程服务地址。',
+        };
+      }
+      if (cmd === 'install_managed_backend') {
+        return {
+          managed: true,
+          url: installedUrl,
+          pid: 2233,
+          bin_path: 'C:\\Users\\doc\\.clinical-os\\bin\\clinical-os.exe',
+          error: null,
+        };
+      }
+      return null;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith(installedUrl) && url.endsWith('/api/health')) {
+        return jsonResponse(makeMockHealth({ base_url: installedUrl }));
+      }
+      if (url.endsWith('/api/provider/config')) {
+        return jsonResponse(makeMockProviderConfig({ base_url: installedUrl }));
+      }
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(<App />);
+
+    const dialog = await screen.findByRole('dialog', {
+      name: '首次运行：下载 Clinical-OS 核心引擎',
+    });
+    expect(within(dialog).getByText('核心运行时开源协议提示（AGPL-3.0-only）')).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /同意 AGPL-3\.0 并自动下载核心/ }),
+    );
+
+    expect(await screen.findByRole('button', { name: /新会话/ })).toBeInTheDocument();
+    expect(mockInvoke).toHaveBeenCalledWith('install_managed_backend');
+  });
+
+  it('desktop mode boots cleanly under React StrictMode double-mount without stalling on connecting', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    const managedUrl = 'http://127.0.0.1:54488';
+
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'get_managed_backend_status') {
+        return {
+          managed: true,
+          url: managedUrl,
+          pid: 3344,
+          bin_path: 'C:\\bin\\clinical-os.exe',
+          error: null,
+        };
+      }
+      return null;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith(managedUrl) && url.endsWith('/api/health')) {
+        return jsonResponse(makeMockHealth({ base_url: managedUrl }));
+      }
+      if (url.endsWith('/api/provider/config')) {
+        return jsonResponse(makeMockProviderConfig({ base_url: managedUrl }));
+      }
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+
+    expect(await screen.findByRole('button', { name: '张某某' })).toBeInTheDocument();
   });
 });
