@@ -512,11 +512,27 @@ export function LeftSidebar({
           aria-label={branding.appName}
           className="flex min-w-0 flex-1 items-center gap-2"
         >
-          {branding.logoUrl ? (
+          {branding.logoUrl && branding.logoDarkUrl ? (
+            <>
+              <img
+                src={branding.logoUrl}
+                alt={branding.appName}
+                draggable={false}
+                className="brand-logo-light h-7 max-w-[136px] select-none object-contain"
+              />
+              <img
+                src={branding.logoDarkUrl}
+                alt={branding.appName}
+                draggable={false}
+                className="brand-logo-dark h-7 max-w-[136px] select-none object-contain"
+              />
+            </>
+          ) : branding.logoUrl ? (
             <img
               src={branding.logoUrl}
               alt={branding.appName}
-              className="h-6 max-w-[132px] object-contain"
+              draggable={false}
+              className="h-7 max-w-[136px] select-none object-contain"
             />
           ) : (
             <div className="h-6 w-24 shrink-0" aria-hidden="true" />

@@ -295,5 +295,10 @@ describe('branding config', () => {
     expect(merged.welcomeTitle).toBe(DEFAULT_BRANDING_CONFIG.welcomeTitle);
 
     expect(getBrandingConfig({ appName: 'Override Name' }).appName).toBe('Override Name');
+
+    // Custom single white-label logoUrl clears default dark logo so brands never mix
+    const customSingle = getBrandingConfig({ logoUrl: 'https://clinic.example/logo.svg' });
+    expect(customSingle.logoUrl).toBe('https://clinic.example/logo.svg');
+    expect(customSingle.logoDarkUrl).toBeUndefined();
   });
 });

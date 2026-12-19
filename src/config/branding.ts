@@ -1,6 +1,10 @@
+import defaultLogoDark from '../assets/logo-dark.png';
+import defaultLogoLight from '../assets/logo-light.png';
+
 export interface BrandingConfig {
   appName: string;
   logoUrl?: string;
+  logoDarkUrl?: string;
   welcomeTitle: string;
   welcomeSubtitle: string;
   connectionTitle: string;
@@ -9,6 +13,8 @@ export interface BrandingConfig {
 
 export const DEFAULT_BRANDING_CONFIG: BrandingConfig = {
   appName: 'Clinical-OS Studio',
+  logoUrl: defaultLogoLight,
+  logoDarkUrl: defaultLogoDark,
   welcomeTitle: '安静开始一次诊疗对话',
   welcomeSubtitle: '直接输入主诉、查体或问题；草稿与正式病历严格隔离，收尾时由你确认·留痕。',
   connectionTitle: '连接模型服务',
@@ -46,6 +52,7 @@ export function getBrandingConfig(
   const envOverrides: Partial<BrandingConfig> = {
     appName: env.VITE_APP_NAME,
     logoUrl: env.VITE_APP_LOGO_URL,
+    logoDarkUrl: env.VITE_APP_LOGO_DARK_URL,
     welcomeTitle: env.VITE_WELCOME_TITLE,
     welcomeSubtitle: env.VITE_WELCOME_SUBTITLE,
     connectionTitle: env.VITE_CONNECTION_TITLE,
@@ -58,14 +65,23 @@ export function getBrandingConfig(
     ...overrides,
   };
 
-  const rawLogoUrl =
+  const customLogoUrl =
     typeof merged.logoUrl === 'string' && merged.logoUrl.trim().length > 0
       ? merged.logoUrl.trim()
       : undefined;
+  const customLogoDarkUrl =
+    typeof merged.logoDarkUrl === 'string' && merged.logoDarkUrl.trim().length > 0
+      ? merged.logoDarkUrl.trim()
+      : undefined;
+
+  const resolvedLogoUrl = customLogoUrl ?? DEFAULT_BRANDING_CONFIG.logoUrl;
+  const resolvedLogoDarkUrl =
+    customLogoDarkUrl ?? (customLogoUrl ? undefined : DEFAULT_BRANDING_CONFIG.logoDarkUrl);
 
   return {
     appName: cleanOverride(merged.appName, DEFAULT_BRANDING_CONFIG.appName),
-    logoUrl: rawLogoUrl,
+    logoUrl: resolvedLogoUrl,
+    logoDarkUrl: resolvedLogoDarkUrl,
     welcomeTitle: cleanOverride(merged.welcomeTitle, DEFAULT_BRANDING_CONFIG.welcomeTitle),
     welcomeSubtitle: cleanOverride(
       merged.welcomeSubtitle,
