@@ -24,6 +24,7 @@ import {
 import { ApiError, checkHealth } from '../../transport/client';
 import { deleteSession, getSession, listSessions, restoreSession } from '../../transport/sessions';
 import { getProviderConfig, getWorkspaceStatus, listSources } from '../../transport/sources';
+import { activateProviderProfile, listProviderProfiles } from '../../transport/system';
 import {
   formatTranscriptToMarkdown,
   makeSessionMetaKey,
@@ -37,6 +38,7 @@ import type {
   HealthResponse,
   MergeOutcome,
   ProviderConfig,
+  ProviderProfileView,
   SessionRecord,
   SessionScope,
   WorkspaceStatus,
@@ -97,6 +99,8 @@ export function useWorkspaceController() {
   const [connectionError, setConnectionError] = useState<ConnectionErrorInfo | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [providerConfig, setProviderConfig] = useState<ProviderConfig | null>(null);
+  const [providerProfiles, setProviderProfiles] = useState<ProviderProfileView[]>([]);
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [workspaceStatus, setWorkspaceStatus] = useState<WorkspaceStatus | null>(null);
   const [sourceFiles, setSourceFiles] = useState<string[]>([]);
 
@@ -151,17 +155,27 @@ export function useWorkspaceController() {
           sessionId: null,
         });
 
-        const [configRes, casesRes, scratchRes, statusRes, sourcesRes] = await Promise.allSettled([
-          getProviderConfig(targetBaseUrl),
-          listCases(targetBaseUrl),
-          listSessions(undefined, targetBaseUrl),
-          getWorkspaceStatus(targetBaseUrl),
-          listSources(targetBaseUrl),
-        ]);
+        const [configRes, profilesRes, casesRes, scratchRes, statusRes, sourcesRes] =
+          await Promise.allSettled([
+            getProviderConfig(targetBaseUrl),
+            listProviderProfiles(targetBaseUrl),
+            listCases(targetBaseUrl),
+            listSessions(undefined, targetBaseUrl),
+            getWorkspaceStatus(targetBaseUrl),
+            listSources(targetBaseUrl),
+          ]);
 
         if (seq !== connectSeqRef.current) return;
 
-        setProviderConfig(configRes.status === 'fulfilled' ? configRes.value : null);
+        const nextConfig = configRes.status === 'fulfilled' ? configRes.value : null;
+        setProviderConfig(nextConfig);
+        if (profilesRes.status === 'fulfilled') {
+          setProviderProfiles(profilesRes.value.profiles);
+          setActiveProfileId(profilesRes.value.active_profile_id ?? null);
+        } else {
+          setProviderProfiles([]);
+          setActiveProfileId(nextConfig?.active_profile_id ?? nextHealth.active_profile_id ?? null);
+        }
         setCases(casesRes.status === 'fulfilled' ? casesRes.value : []);
         setUnassignedSessions(scratchRes.status === 'fulfilled' ? scratchRes.value : []);
         setWorkspaceStatus(statusRes.status === 'fulfilled' ? statusRes.value : null);
@@ -184,6 +198,8 @@ export function useWorkspaceController() {
           err instanceof Error ? err.message : '无法连接到后端服务';
         setHealth(null);
         setProviderConfig(null);
+        setProviderProfiles([]);
+        setActiveProfileId(null);
         setWorkspaceStatus(null);
         setSourceFiles([]);
         setCases([]);
@@ -778,15 +794,59 @@ export function useWorkspaceController() {
   );
 
   const refreshProviderAndHealth = useCallback(async () => {
-    const [healthRes, configRes, statusRes] = await Promise.allSettled([
+    const [healthRes, configRes, profilesRes, statusRes] = await Promise.allSettled([
       checkHealth(baseUrl),
       getProviderConfig(baseUrl),
+      listProviderProfiles(baseUrl),
       getWorkspaceStatus(baseUrl),
     ]);
     if (healthRes.status === 'fulfilled') setHealth(healthRes.value);
     if (configRes.status === 'fulfilled') setProviderConfig(configRes.value);
+    if (profilesRes.status === 'fulfilled') {
+      setProviderProfiles(profilesRes.value.profiles);
+      setActiveProfileId(profilesRes.value.active_profile_id ?? null);
+    } else if (configRes.status === 'fulfilled') {
+      setActiveProfileId(configRes.value.active_profile_id ?? null);
+    } else if (healthRes.status === 'fulfilled') {
+      setActiveProfileId(healthRes.value.active_profile_id ?? null);
+    }
     if (statusRes.status === 'fulfilled') setWorkspaceStatus(statusRes.value);
   }, [baseUrl]);
+
+  const switchProviderProfile = useCallback(
+    async (
+      profileId: string,
+    ): Promise<{ ok: boolean; error?: string; code?: string; config?: ProviderConfig }> => {
+      try {
+        const updated = await activateProviderProfile(profileId, baseUrl);
+        setProviderConfig(updated);
+        setActiveProfileId(updated.active_profile_id ?? profileId);
+        setHealth((prev) =>
+          prev
+            ? {
+                ...prev,
+                provider: updated.provider,
+                model: updated.model,
+                base_url: updated.base_url,
+                model_display_name: updated.model_display_name,
+                context_window_tokens: updated.context_window_tokens,
+                auto_compact_percent: updated.auto_compact_percent,
+                input_modalities: updated.input_modalities,
+                reasoning_effort: updated.reasoning_effort ?? null,
+                active_profile_id: updated.active_profile_id ?? profileId,
+              }
+            : prev,
+        );
+        void refreshProviderAndHealth();
+        return { ok: true, config: updated };
+      } catch (err) {
+        const code = err instanceof ApiError ? err.code : undefined;
+        const message = err instanceof Error ? err.message : '切换模型档案失败';
+        return { ok: false, error: message, code };
+      }
+    },
+    [baseUrl, refreshProviderAndHealth],
+  );
 
   const refreshWorkspaceStatus = useCallback(async () => {
     try {
@@ -1046,6 +1106,8 @@ export function useWorkspaceController() {
     connectionError,
     health,
     providerConfig,
+    providerProfiles,
+    activeProfileId,
     workspaceStatus,
     sourceFiles,
     isReadOnlyNoKey,
@@ -1065,6 +1127,7 @@ export function useWorkspaceController() {
     useManagedBackend,
     restartLocalBackend,
     refreshProviderAndHealth,
+    switchProviderProfile,
     refreshWorkspaceStatus,
     refreshSourceFiles,
     selectCase,

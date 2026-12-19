@@ -1,13 +1,17 @@
 import { buildQueryString, requestJson } from './client';
 import type {
   ClinicianInstructionsView,
+  DeleteProviderProfileResponse,
   DoctorReport,
   ProviderConfigView,
   ProviderProbeInput,
   ProviderProbeResult,
+  ProviderProfilesListResponse,
   ReloadMcpResponse,
   UpdateClinicianInstructionsResult,
   UpdateProviderConfigInput,
+  UpsertProviderProfileInput,
+  UpsertProviderProfileResponse,
 } from './types';
 
 export interface SessionScopeQueryParams {
@@ -36,6 +40,56 @@ export async function updateProviderConfig(
     body: JSON.stringify(input),
     baseUrl,
   });
+}
+
+export async function listProviderProfiles(
+  baseUrl?: string,
+): Promise<ProviderProfilesListResponse> {
+  return requestJson<ProviderProfilesListResponse>('/api/provider/profiles', {
+    method: 'GET',
+    baseUrl,
+  });
+}
+
+export async function upsertProviderProfile(
+  profileId: string,
+  input: UpsertProviderProfileInput,
+  baseUrl?: string,
+): Promise<UpsertProviderProfileResponse> {
+  return requestJson<UpsertProviderProfileResponse>(
+    `/api/provider/profiles/${encodeURIComponent(profileId)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(input),
+      baseUrl,
+    },
+  );
+}
+
+export async function activateProviderProfile(
+  profileId: string,
+  baseUrl?: string,
+): Promise<ProviderConfigView> {
+  return requestJson<ProviderConfigView>(
+    `/api/provider/profiles/${encodeURIComponent(profileId)}/activate`,
+    {
+      method: 'POST',
+      baseUrl,
+    },
+  );
+}
+
+export async function deleteProviderProfile(
+  profileId: string,
+  baseUrl?: string,
+): Promise<DeleteProviderProfileResponse> {
+  return requestJson<DeleteProviderProfileResponse>(
+    `/api/provider/profiles/${encodeURIComponent(profileId)}`,
+    {
+      method: 'DELETE',
+      baseUrl,
+    },
+  );
 }
 
 export async function getClinicianInstructions(

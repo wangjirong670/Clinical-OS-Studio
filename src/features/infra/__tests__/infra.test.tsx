@@ -574,4 +574,136 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     );
     expect(screen.getByText(/安全忽略思考强度/)).toBeInTheDocument();
   });
+
+  it('SettingsModal manages multi-provider profiles (masked key states, clear_api_key, activate error guide, delete confirm, zero localStorage key writes)', async () => {
+    const putBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const deletedUrls: string[] = [];
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/provider/profiles/') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push({ url, body });
+        return jsonResponse({
+          ok: true,
+          profile: {
+            id: 'deepseek-daily',
+            name: String(body.name ?? 'DeepSeek 日常'),
+            provider: 'openai-chat',
+            base_url: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+            api_key_env: 'DEEPSEEK_API_KEY',
+            has_api_key: !body.clear_api_key,
+            has_saved_api_key: !body.clear_api_key,
+            api_key_source: body.clear_api_key ? 'none' : 'override',
+            max_tokens: 8192,
+            auto_compact_percent: 80,
+            input_modalities: ['text'],
+            reasoning_effort: 'medium',
+          },
+          active_profile_id: 'deepseek-daily',
+          provider_config: { ...BASE_PROVIDER_CONFIG, active_profile_id: 'deepseek-daily' },
+        });
+      }
+      if (url.includes('/api/provider/profiles/') && init?.method === 'DELETE') {
+        deletedUrls.push(url);
+        return jsonResponse({
+          ok: true,
+          profile_id: 'deepseek-daily',
+          deleted: true,
+          active_profile_id: null,
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    const onSwitchProfile = vi.fn(async (id: string) => {
+      if (id === 'claude-missing') {
+        return { ok: false, code: 'invalid_config', error: '缺少 ANTHROPIC_API_KEY' };
+      }
+      return { ok: true };
+    });
+    const onProviderSaved = vi.fn();
+
+    render(
+      <SettingsModal
+        open
+        initialTab="provider"
+        baseUrl="http://127.0.0.1:3000"
+        providerConfig={{ ...BASE_PROVIDER_CONFIG, active_profile_id: 'deepseek-daily' }}
+        providerProfiles={[
+          {
+            id: 'deepseek-daily',
+            name: 'DeepSeek 日常',
+            provider: 'openai-chat',
+            base_url: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+            api_key_env: 'DEEPSEEK_API_KEY',
+            has_api_key: true,
+            has_saved_api_key: true,
+            api_key_source: 'override',
+            context_window_tokens: 131072,
+            max_tokens: 8192,
+            auto_compact_percent: 80,
+            input_modalities: ['text'],
+            reasoning_effort: 'medium',
+          },
+          {
+            id: 'claude-missing',
+            name: 'Claude 审阅',
+            provider: 'anthropic-messages',
+            base_url: 'https://api.anthropic.com',
+            model: 'claude-sonnet',
+            api_key_env: 'ANTHROPIC_API_KEY',
+            has_api_key: false,
+            has_saved_api_key: false,
+            api_key_source: 'none',
+            max_tokens: 8192,
+            auto_compact_percent: 80,
+            input_modalities: ['text'],
+          },
+        ]}
+        activeProfileId="deepseek-daily"
+        onSwitchProfile={onSwitchProfile}
+        onProviderSaved={onProviderSaved}
+        onReconnect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.getByText('已存密钥')).toBeInTheDocument();
+    expect(screen.getByText('未配置密钥')).toBeInTheDocument();
+    expect(screen.getByText('当前使用中')).toBeInTheDocument();
+
+    // Activating a profile missing its key shows error and offers one-click edit jump
+    fireEvent.click(screen.getByRole('button', { name: '启用' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('无法启用「Claude 审阅」');
+    fireEvent.click(screen.getByRole('button', { name: '编辑补填' }));
+    expect(screen.getByLabelText('档案名称')).toHaveValue('Claude 审阅');
+
+    // Editing saved-key profile shows keep-existing placeholder and supports clear_api_key
+    fireEvent.click(screen.getByRole('button', { name: '编辑档案 DeepSeek 日常' }));
+    const keyInput = screen.getByLabelText('API Key（可选）') as HTMLInputElement;
+    expect(keyInput.value).toBe('');
+    expect(keyInput.placeholder).toContain('已保存密钥，留空保持不变');
+
+    fireEvent.click(screen.getByLabelText('清除已保存密钥（回退到环境变量）'));
+    fireEvent.click(screen.getByRole('button', { name: '保存档案' }));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0]?.url).toContain('/api/provider/profiles/deepseek-daily');
+    expect(putBodies[0]?.body).toMatchObject({ clear_api_key: true, activate: false });
+    expect(putBodies[0]?.body.api_key).toBeUndefined();
+
+    // Deleting active profile requires confirm and shows non-alarming continuation notice
+    fireEvent.click(screen.getByRole('button', { name: '删除档案 DeepSeek 日常' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    await waitFor(() => expect(deletedUrls).toHaveLength(1));
+    expect(deletedUrls[0]).toContain('/api/provider/profiles/deepseek-daily');
+
+    // Zero API key writes to localStorage
+    for (const call of setItemSpy.mock.calls) {
+      expect(String(call[1])).not.toContain('sk-');
+    }
+  });
 });

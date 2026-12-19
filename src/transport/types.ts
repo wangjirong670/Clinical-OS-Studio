@@ -1,5 +1,6 @@
 export type ProviderKind = 'openai-chat' | 'openai-responses' | 'anthropic-messages' | 'mock';
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
+export type ApiKeySource = 'override' | 'env' | 'none';
 export type OverallVerificationStatus = 'PASS' | 'UNVERIFIED' | 'FAIL';
 export type CheckStatus = 'PASS' | 'UNVERIFIED' | 'FAIL';
 export type ClinicalKind = 'visit' | 'estimate-change' | 'correction';
@@ -14,6 +15,7 @@ export interface HealthResponse {
   auto_compact_percent: number;
   input_modalities: string[];
   reasoning_effort?: ReasoningEffort | null;
+  active_profile_id?: string | null;
 }
 
 export interface PluginInfo {
@@ -92,11 +94,67 @@ export interface ProviderConfig {
   auto_compact_percent: number;
   input_modalities: string[];
   reasoning_effort?: ReasoningEffort | null;
+  active_profile_id?: string | null;
   persisted: boolean;
   model_profiles: ModelProfileStatus[];
 }
 
 export type ProviderConfigView = ProviderConfig;
+
+export interface ProviderProfileView {
+  id: string;
+  name: string;
+  provider: ProviderKind;
+  base_url: string;
+  model: string;
+  model_display_name?: string | null;
+  api_key_env: string;
+  has_api_key: boolean;
+  has_saved_api_key: boolean;
+  api_key_source: ApiKeySource;
+  context_window_tokens?: number | null;
+  max_tokens: number;
+  auto_compact_percent: number;
+  input_modalities: string[];
+  reasoning_effort?: ReasoningEffort | null;
+}
+
+export interface ProviderProfilesListResponse {
+  ok: true;
+  active_profile_id: string | null;
+  profiles: ProviderProfileView[];
+}
+
+export interface UpsertProviderProfileInput {
+  name: string;
+  provider: ProviderKind;
+  base_url: string;
+  model: string;
+  model_display_name?: string | null;
+  api_key_env?: string | null;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  context_window_tokens?: number | null;
+  max_tokens?: number;
+  auto_compact_percent?: number;
+  input_modalities?: string[];
+  reasoning_effort?: ReasoningEffort | null;
+  activate?: boolean;
+}
+
+export interface UpsertProviderProfileResponse {
+  ok: true;
+  profile: ProviderProfileView;
+  active_profile_id: string | null;
+  provider_config: ProviderConfigView;
+}
+
+export interface DeleteProviderProfileResponse {
+  ok: true;
+  profile_id: string;
+  deleted: true;
+  active_profile_id: string | null;
+}
 
 export interface ModelMetadata {
   id: string;

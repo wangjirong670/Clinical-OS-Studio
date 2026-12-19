@@ -534,6 +534,133 @@ async function run() {
       detail: 'global=high persisted, per-turn off=0 reasoning, per-turn low=[reasoning_effort=low]',
     });
 
+    // 10. Multi-provider profiles CRUD + masked keys + activate + legacy config unbind
+    const upsertedDs = await system.upsertProviderProfile(
+      'deepseek-daily',
+      {
+        name: 'DeepSeek 日常',
+        provider: 'openai-chat',
+        base_url: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        model_display_name: 'DeepSeek Chat',
+        api_key_env: 'DEEPSEEK_API_KEY',
+        api_key: 'sk-live-secret-should-never-leak',
+        context_window_tokens: 131072,
+        max_tokens: 8192,
+        auto_compact_percent: 80,
+        input_modalities: ['text'],
+        reasoning_effort: 'medium',
+        activate: false,
+      },
+      baseUrl,
+    );
+    assert.equal(upsertedDs.ok, true);
+    assert.equal(upsertedDs.profile.api_key_source, 'override');
+    assert.equal(upsertedDs.profile.has_saved_api_key, true);
+    assert.ok(!JSON.stringify(upsertedDs).includes('sk-live-secret-should-never-leak'));
+
+    // Edit non-key fields without api_key -> saved key must be preserved
+    const editedDs = await system.upsertProviderProfile(
+      'deepseek-daily',
+      {
+        name: 'DeepSeek 日常(已改名)',
+        provider: 'openai-chat',
+        base_url: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        max_tokens: 4096,
+        auto_compact_percent: 80,
+        input_modalities: ['text'],
+        reasoning_effort: 'medium',
+        activate: false,
+      },
+      baseUrl,
+    );
+    assert.equal(editedDs.profile.has_saved_api_key, true);
+    assert.equal(editedDs.profile.api_key_source, 'override');
+
+    // Create & activate mock profile -> health and provider/config reflect active_profile_id
+    const upsertedMock = await system.upsertProviderProfile(
+      'mock-demo',
+      {
+        name: '本地演练',
+        provider: 'mock',
+        base_url: baseUrl,
+        model: 'mock',
+        max_tokens: 4096,
+        auto_compact_percent: 80,
+        input_modalities: ['text'],
+        reasoning_effort: 'low',
+        activate: true,
+      },
+      baseUrl,
+    );
+    assert.equal(upsertedMock.active_profile_id, 'mock-demo');
+    const healthAfterMock = await client.checkHealth(baseUrl);
+    assert.equal(healthAfterMock.active_profile_id, 'mock-demo');
+
+    // Non-active missing-key profile saves cleanly, activating it fails with 400 invalid_config
+    const noKeySaved = await system.upsertProviderProfile(
+      'nokey-check',
+      {
+        name: '暂缺密钥档案',
+        provider: 'openai-chat',
+        base_url: 'https://api.openai.com/v1',
+        model: 'gpt-4o',
+        api_key_env: 'CLINICAL_OS_UNSET_KEY_999',
+        max_tokens: 4096,
+        auto_compact_percent: 80,
+        input_modalities: ['text'],
+        activate: false,
+      },
+      baseUrl,
+    );
+    assert.equal(noKeySaved.profile.has_api_key, false);
+    assert.equal(noKeySaved.profile.api_key_source, 'none');
+
+    let missingKeyErr = null;
+    try {
+      await system.activateProviderProfile('nokey-check', baseUrl);
+    } catch (err) {
+      missingKeyErr = err;
+    }
+    assert.ok(
+      missingKeyErr && missingKeyErr.status === 400 && missingKeyErr.code === 'invalid_config',
+      `Expected 400 invalid_config, got ${missingKeyErr}`,
+    );
+
+    // Activate deepseek-daily, then delete active profile -> runtime config stays usable & active_profile_id=null
+    const activatedDs = await system.activateProviderProfile('deepseek-daily', baseUrl);
+    assert.equal(activatedDs.active_profile_id, 'deepseek-daily');
+    const deletedDs = await system.deleteProviderProfile('deepseek-daily', baseUrl);
+    assert.equal(deletedDs.deleted, true);
+    assert.equal(deletedDs.active_profile_id, null);
+
+    // Activate mock-demo, then call legacy POST /api/provider/config -> profiles preserved & active_profile_id unbound
+    await system.activateProviderProfile('mock-demo', baseUrl);
+    const legacyUpdated = await system.updateProviderConfig(
+      {
+        provider: 'mock',
+        base_url: baseUrl,
+        model: 'mock',
+        max_tokens: 4096,
+        auto_compact_percent: 80,
+        input_modalities: ['text'],
+        reasoning_effort: 'medium',
+      },
+      baseUrl,
+    );
+    assert.equal(legacyUpdated.active_profile_id ?? null, null);
+    const listedFinal = await system.listProviderProfiles(baseUrl);
+    assert.equal(listedFinal.active_profile_id, null);
+    assert.ok(listedFinal.profiles.some((p) => p.id === 'mock-demo'));
+    assert.ok(!JSON.stringify(listedFinal).includes('sk-live-secret'));
+
+    summary.push({
+      check: 'Multi-Provider Profiles (CRUD + Mask + Activate + Legacy Unbind)',
+      status: 'PASS',
+      detail: `profiles=${listedFinal.profiles.length}, masked=true, missing_key=400(invalid_config), legacy_unbind=ok`,
+    });
+
     console.log('\nClinical-OS Studio M2 Live Acceptance Summary (Real Frontend Transport):');
     console.table(summary);
   } finally {

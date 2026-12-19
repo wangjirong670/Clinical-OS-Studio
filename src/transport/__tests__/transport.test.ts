@@ -15,12 +15,16 @@ import {
   removeSourceMount,
 } from '../sources';
 import {
+  activateProviderProfile,
+  deleteProviderProfile,
   getClinicianInstructions,
   getDoctorReport,
+  listProviderProfiles,
   probeProviderModels,
   reloadMcp,
   updateClinicianInstructions,
   updateProviderConfig,
+  upsertProviderProfile,
 } from '../system';
 import { resetSession, streamChat } from '../chat';
 import { getSession, listSessions, restoreSession } from '../sessions';
@@ -774,5 +778,115 @@ describe('M2 archive, source mount & system REST clients', () => {
     expect(fetchMock.mock.calls[5]?.[0]).toBe(`${BASE}/api/mcp/reload`);
     expect(fetchMock.mock.calls[5]?.[1]?.method).toBe('POST');
     expect(mcp.mcp.initialized).toBe(true);
+  });
+
+  it('calls provider profile CRUD and activate endpoints with exact paths and methods', async () => {
+    const sampleProfile = {
+      id: 'deepseek-daily',
+      name: 'DeepSeek 日常',
+      provider: 'openai-chat' as const,
+      base_url: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      model_display_name: 'DeepSeek Chat',
+      api_key_env: 'DEEPSEEK_API_KEY',
+      has_api_key: true,
+      has_saved_api_key: true,
+      api_key_source: 'override' as const,
+      context_window_tokens: 131072,
+      max_tokens: 8192,
+      auto_compact_percent: 80,
+      input_modalities: ['text'],
+      reasoning_effort: 'medium' as const,
+    };
+
+    const sampleConfig = {
+      has_api_key: true,
+      api_key_source: 'override',
+      api_key_env: 'DEEPSEEK_API_KEY',
+      config_source: 'SavedConfig',
+      provider: 'openai-chat' as const,
+      base_url: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      model_display_name: 'DeepSeek Chat',
+      context_window_tokens: 131072,
+      max_tokens: 8192,
+      auto_compact_percent: 80,
+      input_modalities: ['text'],
+      reasoning_effort: 'medium' as const,
+      active_profile_id: 'deepseek-daily',
+      persisted: true,
+      model_profiles: [],
+    };
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            active_profile_id: 'deepseek-daily',
+            profiles: [sampleProfile],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            profile: sampleProfile,
+            active_profile_id: 'deepseek-daily',
+            provider_config: sampleConfig,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify(sampleConfig), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            profile_id: 'deepseek-daily',
+            deleted: true,
+            active_profile_id: null,
+          }),
+          { status: 200 },
+        ),
+      );
+
+    const listed = await listProviderProfiles(BASE);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/provider/profiles`);
+    expect(listed.active_profile_id).toBe('deepseek-daily');
+    expect(listed.profiles).toHaveLength(1);
+
+    const upserted = await upsertProviderProfile(
+      'deepseek-daily',
+      {
+        name: 'DeepSeek 日常',
+        provider: 'openai-chat',
+        base_url: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        api_key: 'sk-test',
+        reasoning_effort: 'medium',
+        activate: true,
+      },
+      BASE,
+    );
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/provider/profiles/deepseek-daily`);
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
+    expect(upserted.provider_config.active_profile_id).toBe('deepseek-daily');
+
+    const activated = await activateProviderProfile('deepseek-daily', BASE);
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(
+      `${BASE}/api/provider/profiles/deepseek-daily/activate`,
+    );
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('POST');
+    expect(activated.active_profile_id).toBe('deepseek-daily');
+
+    const deleted = await deleteProviderProfile('deepseek-daily', BASE);
+    expect(fetchMock.mock.calls[3]?.[0]).toBe(`${BASE}/api/provider/profiles/deepseek-daily`);
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('DELETE');
+    expect(deleted.deleted).toBe(true);
+    expect(deleted.active_profile_id).toBeNull();
   });
 });

@@ -1,4 +1,14 @@
-import { ArrowUp, FolderUp, Paperclip, Plus, RotateCcw, Square } from 'lucide-react';
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  FolderUp,
+  Paperclip,
+  Plus,
+  RotateCcw,
+  Settings2,
+  Square,
+} from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -13,7 +23,12 @@ import { ContextRing } from '../../components/ContextRing';
 import { ReasoningEffortCapsule } from '../../components/ReasoningEffortCapsule';
 import { getPolicyConfig, type ComposerSkillChip } from '../../config/policy';
 import { useActiveThread } from '../../state/store';
-import type { BranchInfo, ReasoningEffort } from '../../transport/types';
+import type {
+  BranchInfo,
+  ProviderKind,
+  ProviderProfileView,
+  ReasoningEffort,
+} from '../../transport/types';
 import { AttachmentStrip } from './AttachmentStrip';
 import { CompletionPopover } from './CompletionPopover';
 import { makeClipboardImageFilename, useAttachmentManager } from './useAttachmentManager';
@@ -35,6 +50,12 @@ export interface ComposerProps {
   contextWindowTokens?: number | null;
   autoCompactPercent?: number;
   defaultReasoningEffort?: ReasoningEffort | null;
+  providerProfiles?: ProviderProfileView[];
+  activeProfileId?: string | null;
+  onSwitchProfile?: (
+    profileId: string,
+  ) => Promise<{ ok: boolean; error?: string; code?: string }>;
+  onOpenModelSettings?: (editProfileId?: string) => void;
   disabledReadOnly?: boolean;
   onEnsureWorkBranch: (
     caseId: string,
@@ -138,6 +159,13 @@ async function readDirectoryFilesRecursive(
   return collected;
 }
 
+const COMPOSER_PROVIDER_LABELS: Record<ProviderKind, string> = {
+  'openai-chat': 'OpenAI 兼容',
+  'openai-responses': 'Responses',
+  'anthropic-messages': 'Anthropic',
+  mock: 'Mock',
+};
+
 export function Composer({
   baseUrl,
   activeCaseId,
@@ -148,6 +176,10 @@ export function Composer({
   contextWindowTokens,
   autoCompactPercent = 80,
   defaultReasoningEffort = null,
+  providerProfiles = [],
+  activeProfileId = null,
+  onSwitchProfile,
+  onOpenModelSettings,
   disabledReadOnly = false,
   onEnsureWorkBranch,
   onSessionRegistered,
@@ -178,6 +210,7 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
   const dragDepthRef = useRef(0);
 
@@ -185,6 +218,13 @@ export function Composer({
   const [activeIndex, setActiveIndex] = useState(0);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [switchingProfileId, setSwitchingProfileId] = useState<string | null>(null);
+  const [modelSwitchNotice, setModelSwitchNotice] = useState<string | null>(null);
+  const [modelSwitchError, setModelSwitchError] = useState<{
+    message: string;
+    fixProfileId?: string;
+  } | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
 
@@ -235,6 +275,26 @@ export function Composer({
       window.removeEventListener('keydown', handleKey);
     };
   }, [attachMenuOpen]);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setModelMenuOpen(false);
+      }
+    };
+    const handleKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModelMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [modelMenuOpen]);
 
   const effectiveCursor = Math.min(cursorPos, composer.draft.length);
   const trigger = useMemo(
@@ -560,8 +620,48 @@ export function Composer({
     !composer.hasErrorAttachment &&
     (composer.draft.trim().length > 0 || composer.readyAttachmentCount > 0);
 
-  const visibleError = dropError ?? composer.actionError;
-  const skillChips: ComposerSkillChip[] = getPolicyConfig().composerSkillChips;
+  const visibleError = modelSwitchError?.message ?? dropError ?? composer.actionError;
+  const visibleNotice = modelSwitchNotice ?? composer.actionNotice;
+  const policy = getPolicyConfig();
+  const skillChips: ComposerSkillChip[] = policy.composerSkillChips;
+  const activeProfile = activeProfileId
+    ? providerProfiles.find((p) => p.id === activeProfileId) ?? null
+    : null;
+  const canOpenModelMenu = Boolean(
+    !policy.lockProviderConfig && (onSwitchProfile || onOpenModelSettings),
+  );
+
+  const handleSelectProfile = async (profile: ProviderProfileView) => {
+    if (!onSwitchProfile || switchingProfileId) return;
+    if (profile.id === activeProfileId) {
+      setModelMenuOpen(false);
+      return;
+    }
+    setSwitchingProfileId(profile.id);
+    setModelSwitchError(null);
+    setModelSwitchNotice(null);
+    try {
+      const res = await onSwitchProfile(profile.id);
+      if (!res.ok) {
+        const needsKeyFix = res.code === 'invalid_config';
+        setModelSwitchError({
+          message: needsKeyFix
+            ? `无法切换至「${profile.name}」：${res.error || '缺少有效 API Key'}。`
+            : res.error || `切换至「${profile.name}」失败`,
+          fixProfileId: needsKeyFix ? profile.id : undefined,
+        });
+        return;
+      }
+      setModelMenuOpen(false);
+      setModelSwitchNotice(
+        composer.isStreaming
+          ? `已切换至「${profile.name}」，将在下一轮对话生效`
+          : `已切换至「${profile.name}」（${profile.model_display_name || profile.model}）`,
+      );
+    } finally {
+      setSwitchingProfileId(null);
+    }
+  };
 
   const insertSkillChip = (chip: ComposerSkillChip) => {
     if (disabledReadOnly) return;
@@ -631,11 +731,32 @@ export function Composer({
               : 'var(--color-unverified)',
           }}
         >
-          {visibleError ?? attachmentBlockingReason}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{visibleError ?? attachmentBlockingReason}</span>
+            {modelSwitchError?.fixProfileId && onOpenModelSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = modelSwitchError.fixProfileId;
+                  setModelSwitchError(null);
+                  setModelMenuOpen(false);
+                  onOpenModelSettings(targetId);
+                }}
+                className="rounded px-2 py-0.5 text-[11px] font-medium underline-offset-2 hover:underline"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--ink-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                编辑补填
+              </button>
+            )}
+          </div>
         </div>
       )}
 
-      {!visibleError && !attachmentBlockingReason && composer.actionNotice && (
+      {!visibleError && !attachmentBlockingReason && visibleNotice && (
         <div
           role="status"
           className="mb-2 px-3 py-1.5 text-xs"
@@ -646,7 +767,7 @@ export function Composer({
             color: 'var(--ink-secondary)',
           }}
         >
-          {composer.actionNotice}
+          {visibleNotice}
         </div>
       )}
 
@@ -820,14 +941,176 @@ export function Composer({
               )}
             </div>
 
-            {modelName && (
-              <span
-                className="truncate px-1.5 text-xs"
-                style={{ color: 'var(--ink-muted)' }}
-              >
-                {modelName}
-              </span>
-            )}
+            {(modelName || activeProfile || canOpenModelMenu) &&
+              (canOpenModelMenu ? (
+                <div ref={modelMenuRef} className="relative min-w-0">
+                  <button
+                    type="button"
+                    aria-label="切换模型"
+                    aria-haspopup="menu"
+                    aria-expanded={modelMenuOpen}
+                    title={
+                      activeProfile
+                        ? `当前档案：${activeProfile.name} (${activeProfile.model})`
+                        : modelName
+                          ? `当前模型：${modelName}（点击切换或管理模型档案）`
+                          : '选择或管理模型档案'
+                    }
+                    onClick={() => {
+                      setModelMenuOpen((v) => !v);
+                      setModelSwitchError(null);
+                    }}
+                    className="inline-flex max-w-[190px] items-center gap-1 rounded-full px-2 py-0.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      color: 'var(--ink-secondary)',
+                      backgroundColor: modelMenuOpen ? 'var(--bg-selection)' : 'transparent',
+                    }}
+                  >
+                    <span className="truncate">
+                      {activeProfile ? activeProfile.name : modelName || '选择模型'}
+                    </span>
+                    <ChevronDown className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
+
+                  {modelMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="模型档案选单"
+                      className="absolute bottom-full left-0 z-30 mb-1.5 w-64 p-1.5"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-hairline)',
+                        borderRadius: 'var(--radius-md)',
+                        boxShadow: 'var(--shadow-popover)',
+                      }}
+                    >
+                      <div
+                        className="mb-1 flex items-center justify-between px-2 py-1 text-[11px]"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        <span>模型档案</span>
+                        {composer.isStreaming && <span>切换将于下轮生效</span>}
+                      </div>
+
+                      {!activeProfile && modelName && (
+                        <div
+                          className="mb-1 px-2 py-1 text-[11px]"
+                          style={{
+                            color: 'var(--ink-secondary)',
+                            backgroundColor: 'var(--bg-surface)',
+                            borderRadius: 'var(--radius-sm)',
+                          }}
+                        >
+                          当前：{modelName}（未绑定档案）
+                        </div>
+                      )}
+
+                      {providerProfiles.length === 0 ? (
+                        <p
+                          className="px-2 py-2 text-[11px]"
+                          style={{ color: 'var(--ink-muted)' }}
+                        >
+                          暂无已保存档案，可在模型设置中保存多个供应商配置以便一键切换。
+                        </p>
+                      ) : (
+                        <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                          {providerProfiles.map((profile) => {
+                            const isSelected = profile.id === activeProfileId;
+                            const isBusy = switchingProfileId === profile.id;
+                            const missingKey =
+                              profile.provider !== 'mock' && !profile.has_api_key;
+                            return (
+                              <button
+                                key={profile.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={isSelected}
+                                disabled={Boolean(switchingProfileId)}
+                                onClick={() => void handleSelectProfile(profile)}
+                                className="flex w-full items-start justify-between gap-2 px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                                style={{
+                                  borderRadius: 'var(--radius-sm)',
+                                  backgroundColor: isSelected
+                                    ? 'var(--bg-selection)'
+                                    : 'transparent',
+                                  color: 'var(--ink-primary)',
+                                }}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate text-xs font-medium">
+                                      {profile.name}
+                                    </span>
+                                    {missingKey && (
+                                      <span
+                                        className="shrink-0 rounded px-1 py-0.2 text-[10px]"
+                                        style={{
+                                          backgroundColor: 'var(--bg-surface)',
+                                          color: 'var(--ink-muted)',
+                                          border: '1px solid var(--border-subtle)',
+                                        }}
+                                      >
+                                        缺密钥
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div
+                                    className="truncate text-[10px]"
+                                    style={{ color: 'var(--ink-muted)' }}
+                                  >
+                                    {COMPOSER_PROVIDER_LABELS[profile.provider]} ·{' '}
+                                    {profile.model_display_name || profile.model}
+                                  </div>
+                                </div>
+                                <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+                                  {isBusy ? (
+                                    <span className="text-[10px]">…</span>
+                                  ) : isSelected ? (
+                                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                  ) : null}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {onOpenModelSettings && (
+                        <div
+                          className="mt-1 pt-1"
+                          style={{ borderTop: '1px solid var(--border-subtle)' }}
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setModelMenuOpen(false);
+                              onOpenModelSettings();
+                            }}
+                            className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                            style={{
+                              color: 'var(--ink-secondary)',
+                              borderRadius: 'var(--radius-sm)',
+                            }}
+                          >
+                            <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>管理模型档案…</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                modelName && (
+                  <span
+                    className="truncate px-1.5 text-xs"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {modelName}
+                  </span>
+                )
+              ))}
 
             <ReasoningEffortCapsule
               ariaLabel="思考强度"

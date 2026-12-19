@@ -692,4 +692,142 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     await waitFor(() => expect(chatBodies).toHaveLength(1));
     expect(chatBodies[0]).toMatchObject({ reasoning_effort: 'off' });
   });
+
+  it('switches saved provider profiles from the Composer model menu and guides missing-key profiles to settings', async () => {
+    let activeId: string | null = 'mock-main';
+    const activateCalls: string[] = [];
+
+    const profiles = [
+      {
+        id: 'mock-main',
+        name: '本地演示',
+        provider: 'mock',
+        base_url: 'http://127.0.0.1:3000',
+        model: 'mock',
+        model_display_name: 'Mock',
+        api_key_env: '',
+        has_api_key: true,
+        has_saved_api_key: false,
+        api_key_source: 'none',
+        max_tokens: 4096,
+        auto_compact_percent: 80,
+        input_modalities: ['text'],
+      },
+      {
+        id: 'deepseek-daily',
+        name: 'DeepSeek 日常',
+        provider: 'openai-chat',
+        base_url: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        model_display_name: 'DeepSeek Chat',
+        api_key_env: 'DEEPSEEK_API_KEY',
+        has_api_key: true,
+        has_saved_api_key: true,
+        api_key_source: 'override',
+        context_window_tokens: 131072,
+        max_tokens: 8192,
+        auto_compact_percent: 80,
+        input_modalities: ['text'],
+        reasoning_effort: 'medium',
+      },
+      {
+        id: 'nokey-profile',
+        name: '未配密钥模型',
+        provider: 'openai-chat',
+        base_url: 'https://api.openai.com/v1',
+        model: 'gpt-4o',
+        api_key_env: 'OPENAI_API_KEY',
+        has_api_key: false,
+        has_saved_api_key: false,
+        api_key_source: 'none',
+        max_tokens: 4096,
+        auto_compact_percent: 80,
+        input_modalities: ['text'],
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) {
+        return jsonResponse(
+          makeMockHealth(
+            activeId === 'deepseek-daily'
+              ? {
+                  provider: 'openai-chat',
+                  model: 'deepseek-chat',
+                  model_display_name: 'DeepSeek Chat',
+                  active_profile_id: 'deepseek-daily',
+                }
+              : { active_profile_id: 'mock-main' },
+          ),
+        );
+      }
+      if (url.endsWith('/api/provider/config')) {
+        return jsonResponse(
+          makeMockProviderConfig(
+            activeId === 'deepseek-daily'
+              ? {
+                  provider: 'openai-chat',
+                  model: 'deepseek-chat',
+                  model_display_name: 'DeepSeek Chat',
+                  active_profile_id: 'deepseek-daily',
+                }
+              : { active_profile_id: 'mock-main' },
+          ),
+        );
+      }
+      if (url.endsWith('/api/provider/profiles')) {
+        return jsonResponse({ ok: true, active_profile_id: activeId, profiles });
+      }
+      if (url.endsWith('/api/provider/profiles/deepseek-daily/activate') && init?.method === 'POST') {
+        activateCalls.push('deepseek-daily');
+        activeId = 'deepseek-daily';
+        return jsonResponse(
+          makeMockProviderConfig({
+            provider: 'openai-chat',
+            model: 'deepseek-chat',
+            model_display_name: 'DeepSeek Chat',
+            active_profile_id: 'deepseek-daily',
+            reasoning_effort: 'medium',
+          }),
+        );
+      }
+      if (url.endsWith('/api/provider/profiles/nokey-profile/activate') && init?.method === 'POST') {
+        activateCalls.push('nokey-profile');
+        return jsonResponse(
+          { ok: false, code: 'invalid_config', error: '缺少有效 API Key' },
+          400,
+        );
+      }
+      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      if (url.endsWith('/api/workspace/status')) {
+        return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });
+      }
+      if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, files: [] });
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(<App />);
+
+    const switcherBtn = await screen.findByRole('button', { name: '切换模型' });
+    await waitFor(() => expect(switcherBtn).toHaveTextContent('本地演示'));
+
+    fireEvent.click(switcherBtn);
+    const menu = screen.getByRole('menu', { name: '模型档案选单' });
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: /DeepSeek 日常/ }));
+
+    await waitFor(() => expect(activateCalls).toContain('deepseek-daily'));
+    await waitFor(() => expect(switcherBtn).toHaveTextContent('DeepSeek 日常'));
+
+    // Switching to missing-key profile surfaces clear error and "编辑补填" shortcut to Settings
+    fireEvent.click(switcherBtn);
+    const menu2 = screen.getByRole('menu', { name: '模型档案选单' });
+    fireEvent.click(within(menu2).getByRole('menuitemradio', { name: /未配密钥模型/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('无法切换至「未配密钥模型」');
+    fireEvent.click(screen.getByRole('button', { name: '编辑补填' }));
+    expect(await screen.findByRole('dialog', { name: '设置' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('档案名称')).toHaveValue('未配密钥模型');
+  });
 });

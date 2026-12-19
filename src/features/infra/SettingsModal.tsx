@@ -34,11 +34,13 @@ import type {
   McpServerSummary,
   McpSummary,
   ProviderConfig,
+  ProviderProfileView,
 } from '../../transport/types';
 import { ClinicianPrefsPanel } from './ClinicianPrefsModal';
 import { DoctorPanel } from './DoctorModal';
 import { McpPanel } from './McpModal';
 import { ProviderConfigForm } from './ProviderConfigForm';
+import { ProviderProfilesSection } from './ProviderProfilesSection';
 import './infra.css';
 
 export type SettingsTab =
@@ -54,6 +56,13 @@ export interface SettingsModalProps {
   initialTab?: SettingsTab;
   baseUrl: string;
   providerConfig: ProviderConfig | null;
+  providerProfiles?: ProviderProfileView[];
+  activeProfileId?: string | null;
+  initialEditProfileId?: string | null;
+  onClearInitialEditProfile?: () => void;
+  onSwitchProfile?: (
+    profileId: string,
+  ) => Promise<{ ok: boolean; error?: string; code?: string }>;
   caseId?: string | null;
   branch?: string | null;
   sessionId?: string | null;
@@ -139,6 +148,11 @@ export function SettingsModal({
   initialTab = 'provider',
   baseUrl,
   providerConfig,
+  providerProfiles = [],
+  activeProfileId = null,
+  initialEditProfileId = null,
+  onClearInitialEditProfile,
+  onSwitchProfile,
   caseId,
   branch,
   sessionId,
@@ -169,10 +183,10 @@ export function SettingsModal({
 
   useEffect(() => {
     if (!open) return;
-    setActiveTab(initialTab);
+    setActiveTab(initialEditProfileId ? 'provider' : initialTab);
     setThemePref(getThemePreference());
     setDensity(getLocalDensity() ?? getPolicyConfig().density);
-  }, [open, initialTab]);
+  }, [open, initialTab, initialEditProfileId]);
 
   useEffect(() => {
     if (!open) return;
@@ -294,15 +308,34 @@ export function SettingsModal({
             </div>
 
             {activeTab === 'provider' && (
-              <section className="infra-section" aria-label="模型服务设置">
-                <ProviderConfigForm
+              <>
+                <ProviderProfilesSection
                   baseUrl={baseUrl}
-                  initialConfig={providerConfig}
+                  profiles={providerProfiles}
+                  activeProfileId={activeProfileId ?? providerConfig?.active_profile_id ?? null}
+                  currentConfig={providerConfig}
                   locked={policy.lockProviderConfig}
-                  submitLabel="保存模型配置"
-                  onSaved={onProviderSaved}
+                  initialEditProfileId={initialEditProfileId}
+                  onClearInitialEdit={onClearInitialEditProfile}
+                  onProfilesChanged={onProviderSaved}
+                  onSwitchProfile={onSwitchProfile}
                 />
-              </section>
+                <section className="infra-section" aria-label="模型服务设置">
+                  <div className="infra-section-header">
+                    <h4 className="infra-section-title">当前生效配置（直接编辑）</h4>
+                    <span className="infra-muted">
+                      直接保存会保留已存档案，并解除当前激活档案绑定
+                    </span>
+                  </div>
+                  <ProviderConfigForm
+                    baseUrl={baseUrl}
+                    initialConfig={providerConfig}
+                    locked={policy.lockProviderConfig}
+                    submitLabel="保存模型配置"
+                    onSaved={onProviderSaved}
+                  />
+                </section>
+              </>
             )}
 
             {activeTab === 'connection' && (

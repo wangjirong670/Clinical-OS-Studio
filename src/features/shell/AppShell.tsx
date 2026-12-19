@@ -67,6 +67,12 @@ export function AppShell() {
   const [sourcesMountsOpen, setSourcesMountsOpen] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsEditProfileId, setSettingsEditProfileId] = useState<string | null>(null);
+
+  const openProviderSettings = (editProfileId?: string) => {
+    setSettingsEditProfileId(editProfileId ?? null);
+    setSettingsOpen(true);
+  };
 
   const observationAttachments = useMemo<ObservationAttachmentItem[]>(() => {
     const seen = new Set<string>();
@@ -511,6 +517,10 @@ export function AppShell() {
             defaultReasoningEffort={
               ws.providerConfig?.reasoning_effort ?? ws.health?.reasoning_effort ?? null
             }
+            providerProfiles={ws.providerProfiles}
+            activeProfileId={ws.activeProfileId}
+            onSwitchProfile={ws.switchProviderProfile}
+            onOpenModelSettings={openProviderSettings}
             disabledReadOnly={ws.isReadOnlyNoKey}
             onEnsureWorkBranch={ws.ensureWorkBranchForSend}
             onSessionRegistered={ws.registerSessionId}
@@ -587,6 +597,11 @@ export function AppShell() {
         open={settingsOpen}
         baseUrl={ws.baseUrl}
         providerConfig={ws.providerConfig}
+        providerProfiles={ws.providerProfiles}
+        activeProfileId={ws.activeProfileId}
+        initialEditProfileId={settingsEditProfileId}
+        onClearInitialEditProfile={() => setSettingsEditProfileId(null)}
+        onSwitchProfile={ws.switchProviderProfile}
         caseId={ws.activeCaseId}
         branch={ws.activeBranch}
         sessionId={activeThread.sessionId}
@@ -599,7 +614,10 @@ export function AppShell() {
         onReconnect={ws.reconnect}
         onProviderSaved={() => ws.refreshProviderAndHealth()}
         onMcpReloaded={() => void ws.refreshWorkspaceStatus()}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsEditProfileId(null);
+        }}
       />
     </div>
   );
