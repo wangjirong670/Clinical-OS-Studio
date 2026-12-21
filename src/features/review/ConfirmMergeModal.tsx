@@ -1,6 +1,7 @@
 import { AlertTriangle, ChevronDown, ChevronUp, Lock, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge } from '../../components/Badge';
+import { CustomSelect } from '../../components/CustomSelect';
 import { deriveGateState, extractAckBinding, isAckValid, type AckBinding } from '../../state/gate';
 import { mergeBranch } from '../../transport/ledgers';
 import { ApiError } from '../../transport/client';
@@ -43,6 +44,12 @@ export interface ConfirmMergeModalProps {
   onMergeSucceeded: (params: MergeSuccessPayload) => void;
   onClose: () => void;
 }
+
+const CLINICAL_KIND_OPTIONS: Array<{ value: ClinicalKind; label: string }> = [
+  { value: 'entry', label: '常规诊疗' },
+  { value: 'estimate-change', label: '估计变更' },
+  { value: 'correction', label: '红字冲正' },
+];
 
 const ENCOUNTER_OPTIONS: Array<{ value: '' | ClinicalEncounterKind; label: string }> = [
   { value: '', label: '不指定（可选）' },
@@ -561,58 +568,56 @@ export function ConfirmMergeModal({
                 </div>
               )}
 
-              <label className="block space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>临床记录类型</span>
-                <select
+              <div className="space-y-1">
+                <label
+                  htmlFor="confirm-merge-kind"
+                  className="block"
+                  style={{ color: 'var(--ink-secondary)' }}
+                >
+                  临床记录类型
+                </label>
+                <CustomSelect<ClinicalKind>
+                  id="confirm-merge-kind"
                   aria-label="临床记录类型"
                   value={kind}
-                  onChange={(e) => {
+                  options={CLINICAL_KIND_OPTIONS}
+                  onChange={(nextValue) => {
                     dirtyFieldsRef.current.add('kind');
-                    setKind(normalizeClinicalKind(e.target.value));
+                    setKind(normalizeClinicalKind(nextValue));
                   }}
                   disabled={submitting}
-                  className="w-full px-2.5 py-1.5 text-xs focus:outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    border: '1px solid var(--border-hairline)',
-                    borderRadius: 'var(--radius-sm)',
-                    color: 'var(--ink-primary)',
-                  }}
-                >
-                  <option value="entry">常规诊疗</option>
-                  <option value="estimate-change">估计变更</option>
-                  <option value="correction">红字冲正</option>
-                </select>
-              </label>
+                  size="sm"
+                />
+              </div>
 
-              <label className="block space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>就诊类型（可选）</span>
-                <select
+              <div className="space-y-1">
+                <label
+                  htmlFor="confirm-merge-encounter"
+                  className="block"
+                  style={{ color: 'var(--ink-secondary)' }}
+                >
+                  就诊类型（可选）
+                </label>
+                <CustomSelect<'' | ClinicalEncounterKind>
+                  id="confirm-merge-encounter"
                   aria-label="就诊类型"
                   value={encounter}
-                  onChange={(e) => setEncounter(e.target.value as '' | ClinicalEncounterKind)}
+                  options={ENCOUNTER_OPTIONS}
+                  onChange={(nextValue) => setEncounter(nextValue)}
                   disabled={submitting}
-                  className="w-full px-2.5 py-1.5 text-xs focus:outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    border: '1px solid var(--border-hairline)',
-                    borderRadius: 'var(--radius-sm)',
-                    color: 'var(--ink-primary)',
-                  }}
-                >
-                  {ENCOUNTER_OPTIONS.map((opt) => (
-                    <option key={opt.value || 'none'} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  size="sm"
+                />
+              </div>
 
               {kind === 'correction' && (
-                <label className="block space-y-1">
-                  <span style={{ color: 'var(--color-correction)' }}>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="confirm-merge-corrects-commit"
+                    className="block"
+                    style={{ color: 'var(--color-correction)' }}
+                  >
                     被冲正历史记录 *
-                  </span>
+                  </label>
                   {noHistoryForCorrection ? (
                     <div
                       role="alert"
@@ -627,37 +632,35 @@ export function ConfirmMergeModal({
                       当前尚无正式记录可供冲正
                     </div>
                   ) : (
-                    <select
+                    <CustomSelect<string>
+                      id="confirm-merge-corrects-commit"
                       aria-label="被冲正历史记录"
                       value={correctsCommit}
-                      onChange={(e) => {
+                      options={[
+                        { value: '', label: '请选择需要冲正的正式记录…' },
+                        ...(correctsCommit &&
+                        !preview.main_history.some((entry) => entry.commit_oid === correctsCommit)
+                          ? [
+                              {
+                                value: correctsCommit,
+                                label: `已选定目标（${correctsCommit.slice(0, 8)}）`,
+                              },
+                            ]
+                          : []),
+                        ...preview.main_history.map((entry) => ({
+                          value: entry.commit_oid,
+                          label: formatHistoryOption(entry),
+                        })),
+                      ]}
+                      onChange={(nextValue) => {
                         dirtyFieldsRef.current.add('correctsCommit');
-                        setCorrectsCommit(e.target.value);
+                        setCorrectsCommit(nextValue);
                       }}
                       disabled={submitting}
-                      className="w-full px-2.5 py-1.5 text-xs focus:outline-none"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        border: '1px solid var(--border-hairline)',
-                        borderRadius: 'var(--radius-sm)',
-                        color: 'var(--ink-primary)',
-                      }}
-                    >
-                      <option value="">请选择需要冲正的正式记录…</option>
-                      {correctsCommit &&
-                        !preview.main_history.some((entry) => entry.commit_oid === correctsCommit) && (
-                          <option value={correctsCommit}>
-                            已选定目标（{correctsCommit.slice(0, 8)}）
-                          </option>
-                        )}
-                      {preview.main_history.map((entry) => (
-                        <option key={entry.commit_oid} value={entry.commit_oid}>
-                          {formatHistoryOption(entry)}
-                        </option>
-                      ))}
-                    </select>
+                      size="sm"
+                    />
                   )}
-                </label>
+                </div>
               )}
 
               <label className="block space-y-1">
@@ -830,6 +833,7 @@ export function ConfirmMergeModal({
                 <input
                   ref={ackCheckboxRef}
                   type="checkbox"
+                  data-tone="unverified"
                   checked={ackValid}
                   disabled={submitting || currentTuple === null}
                   onChange={(e) => onAckChange(e.target.checked)}

@@ -56,6 +56,9 @@ export interface ComposerProps {
   ) => Promise<{ ok: boolean; error?: string; code?: string }>;
   onOpenModelSettings?: (editProfileId?: string) => void;
   disabledReadOnly?: boolean;
+  disabledArchived?: boolean;
+  prefillRequest?: { text: string; requestId: number } | null;
+  catalogRefreshNonce?: number;
   onEnsureWorkBranch: (
     caseId: string,
   ) => Promise<{ branch: BranchInfo; threadKey: string }>;
@@ -187,9 +190,13 @@ export function Composer({
   onSwitchProfile,
   onOpenModelSettings,
   disabledReadOnly = false,
+  disabledArchived = false,
+  prefillRequest = null,
+  catalogRefreshNonce = 0,
   onEnsureWorkBranch,
   onSessionRegistered,
 }: ComposerProps) {
+  const isInputLocked = disabledReadOnly || disabledArchived;
   const [effortOverride, setEffortOverride] = useState<ReasoningEffort | null>(null);
   const isAnthropic = provider === 'anthropic-messages';
   const activeThread = useActiveThread();
@@ -210,9 +217,11 @@ export function Composer({
     activeCaseId,
     activeBranch,
     branchHead: composer.branchHead,
+    refreshNonce: catalogRefreshNonce,
   });
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastPrefillIdRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
@@ -324,10 +333,30 @@ export function Composer({
     };
   }, [effortMenuOpen]);
 
+  useEffect(() => {
+    if (!prefillRequest || prefillRequest.requestId === lastPrefillIdRef.current) {
+      return;
+    }
+    lastPrefillIdRef.current = prefillRequest.requestId;
+    const text = prefillRequest.text;
+    composer.setDraft(text);
+    setCursorPos(text.length);
+    setDismissedKey(null);
+    queueMicrotask(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        if (typeof el.setSelectionRange === 'function') {
+          el.setSelectionRange(text.length, text.length);
+        }
+      }
+    });
+  }, [composer.setDraft, prefillRequest]);
+
   const effectiveCursor = Math.min(cursorPos, composer.draft.length);
   const trigger = useMemo(
-    () => (disabledReadOnly ? null : detectCompletionTrigger(composer.draft, effectiveCursor)),
-    [composer.draft, disabledReadOnly, effectiveCursor],
+    () => (isInputLocked ? null : detectCompletionTrigger(composer.draft, effectiveCursor)),
+    [composer.draft, effectiveCursor, isInputLocked],
   );
 
   const triggerKey = trigger ? `${trigger.kind}:${trigger.startIndex}` : null;
@@ -465,7 +494,7 @@ export function Composer({
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!disabledReadOnly) {
+      if (!isInputLocked) {
         void composer.handleSend();
       }
     }
@@ -504,7 +533,7 @@ export function Composer({
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (disabledReadOnly) return;
+    if (isInputLocked) return;
 
     const clipboard = e.clipboardData;
     if (!clipboard) return;
@@ -555,14 +584,14 @@ export function Composer({
   };
 
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
-    if (disabledReadOnly || !hasDraggedFiles(e)) return;
+    if (isInputLocked || !hasDraggedFiles(e)) return;
     e.preventDefault();
     dragDepthRef.current += 1;
     setIsDraggingOver(true);
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (disabledReadOnly || !hasDraggedFiles(e)) return;
+    if (isInputLocked || !hasDraggedFiles(e)) return;
     e.preventDefault();
     if (e.dataTransfer) {
       e.dataTransfer.dropEffect = 'copy';
@@ -573,7 +602,7 @@ export function Composer({
   };
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
-    if (disabledReadOnly) return;
+    if (isInputLocked) return;
     e.preventDefault();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) {
@@ -582,7 +611,7 @@ export function Composer({
   };
 
   const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
-    if (disabledReadOnly) return;
+    if (isInputLocked) return;
     e.preventDefault();
     dragDepthRef.current = 0;
     setIsDraggingOver(false);
@@ -640,7 +669,7 @@ export function Composer({
       : null;
 
   const canSend =
-    !disabledReadOnly &&
+    !isInputLocked &&
     !composer.isStreaming &&
     !composer.compacting &&
     !composer.resetting &&
@@ -692,7 +721,7 @@ export function Composer({
   };
 
   const insertSkillChip = (chip: ComposerSkillChip) => {
-    if (disabledReadOnly) return;
+    if (isInputLocked) return;
     const rawCmd = chip.command.trim();
     if (!rawCmd) return;
     const token = rawCmd.startsWith('/') ? rawCmd : `/${rawCmd}`;
@@ -724,7 +753,7 @@ export function Composer({
             <button
               key={chip.id}
               type="button"
-              disabled={disabledReadOnly}
+              disabled={isInputLocked}
               title={chip.description || chip.command}
               onClick={() => insertSkillChip(chip)}
               className="rounded-full px-2.5 py-1 text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
@@ -840,7 +869,7 @@ export function Composer({
           ref={textareaRef}
           rows={1}
           value={composer.draft}
-          disabled={disabledReadOnly}
+          disabled={isInputLocked}
           onChange={(e) => {
             const nextVal = e.target.value;
             const nextPos =
@@ -863,9 +892,11 @@ export function Composer({
           onKeyDown={handleKeyDown}
           aria-label="消息输入框"
           placeholder={
-            disabledReadOnly
-              ? '只读模式：配置 API Key 后可发送消息'
-              : '输入临床问题或诊疗记录，@ 引用路径，/ 调用技能，可贴图或拖入文件'
+            disabledArchived
+              ? '该病例已归档（只读模式），取消归档后可继续接诊'
+              : disabledReadOnly
+                ? '只读模式：配置 API Key 后可发送消息'
+                : '输入临床问题或诊疗记录，@ 引用路径，/ 调用技能，可贴图或拖入文件'
           }
           className="w-full resize-none bg-transparent outline-none disabled:cursor-not-allowed disabled:opacity-60"
           style={{
@@ -900,7 +931,7 @@ export function Composer({
             <div ref={plusMenuRef} className="relative">
               <button
                 type="button"
-                disabled={disabledReadOnly}
+                disabled={isInputLocked}
                 onClick={() => setAttachMenuOpen((v) => !v)}
                 aria-label="添加观察附件"
                 aria-expanded={attachMenuOpen}
@@ -1151,7 +1182,7 @@ export function Composer({
                 aria-label="思考强度"
                 aria-haspopup="dialog"
                 aria-expanded={effortMenuOpen}
-                disabled={composer.isStreaming || disabledReadOnly || isAnthropic}
+                disabled={composer.isStreaming || isInputLocked || isAnthropic}
                 title={
                   isAnthropic
                     ? '当前协议（Anthropic Messages）安全忽略思考强度'
@@ -1198,7 +1229,7 @@ export function Composer({
                     showCaption
                     value={effortOverride}
                     defaultEffort={defaultReasoningEffort}
-                    disabled={composer.isStreaming || disabledReadOnly}
+                    disabled={composer.isStreaming || isInputLocked}
                     onChange={setEffortOverride}
                   />
                 </div>
@@ -1213,7 +1244,7 @@ export function Composer({
               compactionCount={
                 activeThread.messages.filter((m) => m.kind === 'compaction_divider').length
               }
-              disabled={composer.isStreaming || disabledReadOnly}
+              disabled={composer.isStreaming || isInputLocked}
               compacting={composer.compacting}
               onCompact={() => void composer.handleCompact()}
             />
@@ -1221,7 +1252,7 @@ export function Composer({
             <button
               type="button"
               onClick={() => void composer.handleReset()}
-              disabled={composer.isStreaming || composer.resetting || disabledReadOnly}
+              disabled={composer.isStreaming || composer.resetting || isInputLocked}
               aria-label="重置当前会话"
               title="重置当前会话 (/reset)"
               className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"

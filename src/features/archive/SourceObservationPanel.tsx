@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CustomSelect } from '../../components/CustomSelect';
 import { getAttachmentUrl } from '../../transport/attachments';
 import { getSourceContext } from '../../transport/sources';
 import type { SourceContextResponse } from '../../transport/types';
@@ -230,21 +231,23 @@ export function SourceObservationPanel({
           </div>
         ) : (
           <>
-            <label className="block space-y-1">
-              <span className="sr-only">选择真源文件</span>
-              <select
+            <div className="space-y-1">
+              <label htmlFor="source-observation-file-select" className="sr-only">
+                选择真源文件
+              </label>
+              <CustomSelect<string>
+                id="source-observation-file-select"
                 aria-label="选择真源文件"
-                className="archive-select archive-mono"
+                size="sm"
+                mono
                 value={selectedPath}
-                onChange={(e) => handleSelectFile(e.target.value)}
-              >
-                {fileOptions.map((relPath) => (
-                  <option key={relPath} value={relPath}>
-                    {relPath}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={fileOptions.map((relPath) => ({
+                  value: relPath,
+                  label: relPath,
+                }))}
+                onChange={handleSelectFile}
+              />
+            </div>
 
             {loading && (
               <p className="py-4 text-center text-xs archive-muted">正在读取真源原文…</p>

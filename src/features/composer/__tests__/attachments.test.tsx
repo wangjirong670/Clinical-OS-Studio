@@ -333,7 +333,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
     expect(textarea).toHaveValue('请看化验单');
   });
 
-  it('shows gentle notice when model lacks image modality and handles drop errors gracefully', async () => {
+  it('allows image uploads without input_modalities lock notice, keeps observation badge, and handles drop errors gracefully', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith('/api/health')) {
@@ -365,8 +365,9 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
 
     const strip = await screen.findByLabelText('待发送观察附件');
     expect(
-      await within(strip).findByText('当前模型不支持图像输入，图片将仅作占位记录'),
-    ).toBeInTheDocument();
+      within(strip).queryByText('当前模型不支持图像输入，图片将仅作占位记录'),
+    ).not.toBeInTheDocument();
+    expect(within(strip).getByText('仅作观察参考 · 非绿灯')).toBeInTheDocument();
 
     // Simulate failing drag-and-drop entry read
     const dropZone = strip.parentElement!;

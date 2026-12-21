@@ -27,9 +27,149 @@
     color: var(--ink-primary);
   }
 
-  input[type='checkbox'],
   input[type='radio'] {
     accent-color: var(--accent);
+  }
+
+  /* 隐藏 number 输入框原生双箭头，统一等宽数字排版 */
+  input[type='number'] {
+    appearance: textfield;
+    -moz-appearance: textfield;
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type='number']::-webkit-outer-spin-button,
+  input[type='number']::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  /* 克制细滚动条（告别 Windows 17px 粗灰滚动条，亮暗双主题自适应） */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ink-muted);
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  /* 素纸化 checkbox（亮暗双主题自适应，黄灯告警区用 data-tone="unverified"） */
+  input[type='checkbox']:not(.sr-only) {
+    position: relative;
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    margin: 0;
+    vertical-align: middle;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
+  }
+
+  input[type='checkbox']:not(.sr-only):hover:not(:disabled) {
+    border-color: var(--ink-muted);
+  }
+
+  input[type='checkbox']:not(.sr-only):focus-visible {
+    outline: none;
+    border-color: var(--accent-border);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+
+  input[type='checkbox']:not(.sr-only):checked {
+    background-color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  input[type='checkbox']:not(.sr-only):checked::after {
+    content: '';
+    width: 4px;
+    height: 8px;
+    margin-bottom: 1.5px;
+    border-right: 1.75px solid var(--ink-on-accent);
+    border-bottom: 1.75px solid var(--ink-on-accent);
+    transform: rotate(45deg);
+  }
+
+  input[type='checkbox'][data-tone='unverified']:not(.sr-only):focus-visible {
+    border-color: var(--color-unverified);
+    box-shadow: 0 0 0 2px var(--color-unverified-bg);
+  }
+
+  input[type='checkbox'][data-tone='unverified']:not(.sr-only):checked {
+    background-color: var(--color-unverified);
+    border-color: var(--color-unverified);
+  }
+
+  input[type='checkbox'][data-tone='unverified']:not(.sr-only):checked::after {
+    border-right-color: var(--bg-elevated);
+    border-bottom-color: var(--bg-elevated);
+  }
+
+  input[type='checkbox']:not(.sr-only):disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+/* 轻盈进场关键帧（自动受下方 prefers-reduced-motion: reduce 保护） */
+@keyframes paper-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes paper-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985) translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes paper-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
   }
 }
 

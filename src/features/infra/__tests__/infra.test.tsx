@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderConfig } from '../../../transport/types';
 import { ClinicianPrefsModal } from '../ClinicianPrefsModal';
@@ -9,6 +9,11 @@ import { PluginsModal } from '../PluginsModal';
 import { ProviderSetupCard } from '../ProviderSetupCard';
 import { SettingsModal } from '../SettingsModal';
 import { SourcesMountsModal } from '../SourcesMountsModal';
+
+function selectCustomOption(label: string, optionText: string) {
+  fireEvent.click(screen.getByLabelText(label));
+  fireEvent.click(screen.getByRole('option', { name: optionText }));
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -48,7 +53,7 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     delete (window as unknown as Record<string, unknown>).__CLINICAL_OS_POLICY__;
   });
 
-  it('ProviderSetupCard probes models, auto-fills metadata, and saves config', async () => {
+  it('ProviderSetupCard probes models (with kind + api_key_env), drops air fields, and saves config', async () => {
     let probeBody: Record<string, unknown> | null = null;
     let savedBody: Record<string, unknown> | null = null;
     const onSaved = vi.fn();
@@ -62,9 +67,9 @@ describe('M2 infra modals and ProviderSetupCard', () => {
           reachable: true,
           models: [
             {
-              id: 'gpt-4o-mini',
-              display_name: 'GPT-4o Mini',
-              context_window: 128000,
+              id: 'claude-3-5-sonnet',
+              display_name: 'Claude 3.5 Sonnet',
+              context_window: 200000,
               max_output_tokens: 8192,
               input_modalities: ['text', 'image'],
               output_modalities: ['text'],
@@ -90,31 +95,40 @@ describe('M2 infra modals and ProviderSetupCard', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('接口类型'), { target: { value: 'anthropic-messages' } });
-    fireEvent.click(screen.getByRole('button', { name: '直接填写 API Key' }));
-    fireEvent.change(screen.getByPlaceholderText(/粘贴 API Key/), { target: { value: 'sk-test-123' } });
+    selectCustomOption('接口类型', 'Anthropic Messages');
+    fireEvent.click(screen.getByRole('button', { name: '读取环境变量名' }));
+    fireEvent.change(screen.getByPlaceholderText(/OPENAI_API_KEY/), {
+      target: { value: 'ANTHROPIC_API_KEY' },
+    });
     fireEvent.click(screen.getByRole('button', { name: '探测可用模型' }));
 
-    expect(await screen.findByText('gpt-4o-mini')).toBeInTheDocument();
+    expect(await screen.findByText('claude-3-5-sonnet')).toBeInTheDocument();
     expect(probeBody).toMatchObject({
-      provider: 'anthropic-messages',
-      api_key: 'sk-test-123',
+      kind: 'anthropic_messages',
+      provider: 'anthropic_messages',
+      api_key_env: 'ANTHROPIC_API_KEY',
     });
 
-    // Auto-filled single matched model metadata
-    expect(screen.getByLabelText('上下文窗口（tokens）')).toHaveValue(128000);
+    // Auto-filled single matched model metadata; air fields removed
+    expect(screen.getByLabelText('上下文窗口（tokens）')).toHaveValue(200000);
     expect(screen.getByLabelText('最大输出长度（tokens）')).toHaveValue(8192);
-    expect(screen.getByLabelText('支持图片视觉输入')).toBeChecked();
+    expect(screen.queryByLabelText('支持图片视觉输入')).not.toBeInTheDocument();
+    expect(screen.queryByText('模型显示名称')).not.toBeInTheDocument();
 
+    // Clear context window and keep reasoning default -> explicit clear flags
+    fireEvent.change(screen.getByLabelText('上下文窗口（tokens）'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(savedBody).toMatchObject({
-      provider: 'anthropic-messages',
-      model: 'gpt-4o-mini',
-      context_window_tokens: 128000,
+      provider: 'anthropic_messages',
+      kind: 'anthropic_messages',
+      model: 'claude-3-5-sonnet',
+      context_window_tokens: null,
+      clear_context_window: true,
       max_tokens: 8192,
-      input_modalities: ['text', 'image'],
+      reasoning_effort: null,
+      clear_reasoning_effort: true,
     });
 
     fireEvent.click(screen.getByRole('button', { name: /挂载只读资料目录/ }));
@@ -228,7 +242,7 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     expect(screen.getByRole('button', { name: '挂载目录' })).toBeDisabled();
   });
 
-  it('PluginsModal renders read-only plugins, badges, skills, and diagnostics', () => {
+  it('PluginsModal renders local plugins, badges, skills, and diagnostics without marketplace', () => {
     render(
       <PluginsModal
         open
@@ -239,7 +253,8 @@ describe('M2 infra modals and ProviderSetupCard', () => {
             description: '心内科只读指南包',
             skills: ['hf-review', { name: 'ecg-checklist', description: '心电图检查清单' }],
             has_sources: true,
-            has_mcp: true,
+            source_file_count: 4,
+            has_mcp_config: true,
           },
         ]}
         diagnostics={[{ path: 'plugins/broken/plugin.toml', message: '清单字段缺失' }]}
@@ -247,10 +262,10 @@ describe('M2 infra modals and ProviderSetupCard', () => {
       />,
     );
 
-    expect(screen.getByText(/纯只读本地插件清单/)).toBeInTheDocument();
+    expect(screen.getByText(/不提供远程插件市场/)).toBeInTheDocument();
     expect(screen.getByText('cardiology-pack')).toBeInTheDocument();
     expect(screen.getByText('v1.2.0')).toBeInTheDocument();
-    expect(screen.getByText('含真源目录')).toBeInTheDocument();
+    expect(screen.getByText('含真源（4 份）')).toBeInTheDocument();
     expect(screen.getByText('含 MCP')).toBeInTheDocument();
     expect(screen.getByText('/hf-review')).toBeInTheDocument();
     expect(screen.getByText('/ecg-checklist')).toBeInTheDocument();
@@ -264,13 +279,26 @@ describe('M2 infra modals and ProviderSetupCard', () => {
         reloadCount += 1;
         return jsonResponse({
           ok: true,
+          mcp_enabled: true,
+          mcp_servers: [
+            {
+              name: 'pubmed-ro',
+              source: 'user',
+              transport: 'stdio',
+              enabled: true,
+              status: 'ready',
+              tools: ['search_articles'],
+              read_only: true,
+            },
+          ],
           mcp: {
             initialized: true,
             servers: [
               {
                 name: 'pubmed-ro',
-                source: 'config',
+                source: 'user',
                 transport: 'stdio',
+                enabled: true,
                 status: 'ready',
                 tools: ['search_articles'],
                 read_only: true,
@@ -465,9 +493,11 @@ describe('M2 infra modals and ProviderSetupCard', () => {
       />,
     );
 
-    // Default tab: 模型服务
+    // Default tab: 模型服务（已收口为当前生效模型只读卡 + 已保存的模型档案）
     expect(screen.getByRole('tab', { name: '模型服务' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText(/由机构策略统一托管/)).toBeInTheDocument();
+    expect(screen.getByText(/已锁定模型服务配置/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '另存为模型档案' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存模型配置' })).not.toBeInTheDocument();
 
     // Switch to 外观 tab
     fireEvent.click(screen.getByRole('tab', { name: '外观' }));
@@ -531,55 +561,189 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     await waitFor(() => expect(onRestart).toHaveBeenCalledTimes(1));
   });
 
-  it('ProviderConfigForm preserves existing reasoning_effort when editing max_tokens and disables control for anthropic-messages', async () => {
-    let savedBody: Record<string, unknown> | null = null;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const url = String(input);
-      if (url.endsWith('/api/provider/config') && init?.method === 'POST') {
-        savedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
-        return jsonResponse({ ...BASE_PROVIDER_CONFIG, ...savedBody });
-      }
-      return jsonResponse({ ok: false }, 404);
-    });
-
-    const { rerender } = render(
-      <SettingsModal
-        open
-        initialTab="provider"
-        baseUrl="http://127.0.0.1:3000"
-        providerConfig={{ ...BASE_PROVIDER_CONFIG, model: 'deepseek-chat', reasoning_effort: 'high' }}
-        onReconnect={() => {}}
-        onClose={() => {}}
-      />,
-    );
-
-    const effortSelect = screen.getByLabelText('默认思考强度');
-    expect(effortSelect).toHaveValue('high');
-
-    fireEvent.change(screen.getByLabelText('最大输出长度（tokens）'), {
-      target: { value: '8192' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '保存模型配置' }));
-
-    await waitFor(() => expect(savedBody).not.toBeNull());
-    expect(savedBody).toMatchObject({ max_tokens: 8192, reasoning_effort: 'high' });
-
-    rerender(
+  it('SettingsModal removes duplicate in-memory ProviderConfigForm, shows active read-only card, and supports save-current-as-profile', () => {
+    render(
       <SettingsModal
         open
         initialTab="provider"
         baseUrl="http://127.0.0.1:3000"
         providerConfig={{
           ...BASE_PROVIDER_CONFIG,
-          provider: 'anthropic-messages',
-          reasoning_effort: 'high',
+          provider: 'anthropic_messages' as unknown as ProviderConfig['provider'],
+          model: 'claude-sonnet-4',
+          base_url: 'https://api.anthropic.com',
+          api_key_source: 'env',
+          api_key_env: 'ANTHROPIC_API_KEY',
+          has_api_key: true,
+          context_window_tokens: 200000,
+          auto_compact_percent: 75,
+          active_profile_id: null,
         }}
+        providerProfiles={[]}
+        activeProfileId={null}
         onReconnect={() => {}}
         onClose={() => {}}
       />,
     );
-    expect(screen.getByLabelText('默认思考强度')).toBeDisabled();
-    expect(screen.getByText(/安全忽略思考强度/)).toBeInTheDocument();
+
+    // Duplicate legacy form is gone
+    expect(screen.queryByText('当前模型配置')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存模型配置' })).not.toBeInTheDocument();
+
+    // Active read-only summary card correctly maps snake_case protocol without resetting to openai-chat
+    const activeCard = screen.getByRole('region', { name: '当前生效模型' });
+    expect(activeCard).toHaveTextContent('Anthropic Messages');
+    expect(activeCard).toHaveTextContent('claude-sonnet-4');
+    expect(activeCard).toHaveTextContent('环境变量 (ANTHROPIC_API_KEY)');
+    expect(activeCard).toHaveTextContent('未关联档案（环境变量/启动参数）');
+    expect(activeCard).toHaveTextContent('窗口 200k · 自动压缩 75%');
+
+    // One-click "另存为模型档案" opens pre-filled create editor without air fields
+    fireEvent.click(screen.getByRole('button', { name: '另存为模型档案' }));
+    expect(screen.getByRole('form', { name: '新建模型档案' })).toBeInTheDocument();
+    expect(screen.getByLabelText('接口类型')).toHaveTextContent('Anthropic Messages');
+    expect(screen.getByLabelText('模型标识（Model ID）')).toHaveValue('claude-sonnet-4');
+    expect(screen.getByLabelText('自动压缩阈值（%）')).toHaveValue(75);
+    expect(screen.getByLabelText('推理强度')).toBeDisabled();
+    expect(screen.queryByLabelText('支持图片视觉输入')).not.toBeInTheDocument();
+    expect(screen.queryByText('模型显示名称')).not.toBeInTheDocument();
+  });
+
+  it('ProviderProfilesSection fixes snake_case kind, probe kind/api_key_env, label↔name, save+activate chaining, and clearing fields', async () => {
+    const callOrder: string[] = [];
+    let probeBody: Record<string, unknown> | null = null;
+    let putBody: Record<string, unknown> | null = null;
+    const onProviderSaved = vi.fn();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/api/provider/probe') && method === 'POST') {
+        callOrder.push('probe');
+        probeBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return jsonResponse({
+          reachable: true,
+          models: [
+            {
+              id: 'gpt-5',
+              context_window: 256000,
+              max_output_tokens: 16384,
+            },
+          ],
+          matched_model: null,
+          error: null,
+        });
+      }
+      if (url.endsWith('/api/provider/profiles/openai-resp') && method === 'PUT') {
+        callOrder.push('put');
+        putBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return jsonResponse({
+          ok: true,
+          profile: {
+            id: 'openai-resp',
+            label: String(putBody.label ?? putBody.name ?? 'openai-resp'),
+            kind: 'openai_responses',
+            base_url: String(putBody.base_url ?? ''),
+            model: String(putBody.model ?? ''),
+            api_key_env: String(putBody.api_key_env ?? ''),
+            has_api_key: true,
+            has_saved_api_key: false,
+            api_key_source: 'env',
+            context_window_tokens: null,
+            max_tokens: Number(putBody.max_tokens ?? 8192),
+            auto_compact_percent: Number(putBody.auto_compact_percent ?? 80),
+            reasoning_effort: null,
+          },
+          active_profile_id: null,
+          provider_config: BASE_PROVIDER_CONFIG,
+        });
+      }
+      if (url.endsWith('/api/provider/profiles/openai-resp/activate') && method === 'POST') {
+        callOrder.push('activate');
+        return jsonResponse({
+          ...BASE_PROVIDER_CONFIG,
+          provider: 'openai_responses',
+          model: 'gpt-5',
+          active_profile_id: 'openai-resp',
+        });
+      }
+      return jsonResponse({ ok: false, error: `Unexpected ${method} ${url}` }, 404);
+    });
+
+    render(
+      <SettingsModal
+        open
+        initialTab="provider"
+        baseUrl="http://127.0.0.1:3000"
+        providerConfig={BASE_PROVIDER_CONFIG}
+        providerProfiles={[
+          {
+            id: 'openai-resp',
+            name: '旧英文占位名',
+            label: '院内主模型（中文）',
+            provider: 'openai_responses' as unknown as ProviderConfig['provider'],
+            base_url: 'https://api.openai.com/v1',
+            model: 'gpt-4.1',
+            api_key_env: 'OPENAI_API_KEY',
+            has_api_key: true,
+            has_saved_api_key: false,
+            api_key_source: 'env',
+            context_window_tokens: 128000,
+            max_tokens: 8192,
+            auto_compact_percent: 80,
+            input_modalities: ['text'],
+            reasoning_effort: 'high',
+          },
+        ]}
+        activeProfileId={null}
+        onProviderSaved={onProviderSaved}
+        onReconnect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    // Displays Chinese label and normalized snake_case kind
+    expect(screen.getByText('院内主模型（中文）')).toBeInTheDocument();
+    expect(screen.getByText('OpenAI Responses')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑档案 院内主模型（中文）' }));
+    expect(screen.getByLabelText('档案名称')).toHaveValue('院内主模型（中文）');
+    expect(screen.getByLabelText('接口类型')).toHaveTextContent('OpenAI Responses');
+    expect(screen.getByLabelText('推理强度')).toHaveTextContent('高');
+
+    // Probe forwards kind + api_key_env
+    fireEvent.click(screen.getByRole('button', { name: '探测可用模型' }));
+    expect(await screen.findByText('gpt-5')).toBeInTheDocument();
+    expect(probeBody).toMatchObject({
+      kind: 'openai_responses',
+      provider: 'openai_responses',
+      api_key_env: 'OPENAI_API_KEY',
+    });
+
+    // Clear context window + reset reasoning effort to off + adjust auto_compact_percent
+    fireEvent.change(screen.getByLabelText('档案名称'), { target: { value: '门诊主力中文名' } });
+    fireEvent.change(screen.getByLabelText('上下文窗口（tokens）'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('自动压缩阈值（%）'), { target: { value: '70' } });
+    selectCustomOption('推理强度', '关闭');
+
+    // "保存并立即启用" MUST chain PUT -> POST /activate
+    fireEvent.click(screen.getByRole('button', { name: '保存并立即启用' }));
+
+    await waitFor(() => expect(callOrder).toEqual(['probe', 'put', 'activate']));
+    expect(putBody).toMatchObject({
+      name: '门诊主力中文名',
+      label: '门诊主力中文名',
+      kind: 'openai_responses',
+      model: 'gpt-5',
+      auto_compact_percent: 70,
+      context_window_tokens: null,
+      clear_context_window: true,
+      reasoning_effort: null,
+      clear_reasoning_effort: true,
+      activate: false,
+    });
+    expect(await screen.findByText(/已保存并启用档案「门诊主力中文名」/)).toBeInTheDocument();
+    expect(onProviderSaved).toHaveBeenCalled();
   });
 
   it('SettingsModal manages multi-provider profiles (masked key states, clear_api_key, activate error guide, delete confirm, zero localStorage key writes)', async () => {
@@ -679,9 +843,10 @@ describe('M2 infra modals and ProviderSetupCard', () => {
       />,
     );
 
-    expect(screen.getByText('已存密钥')).toBeInTheDocument();
-    expect(screen.getByText('未配置密钥')).toBeInTheDocument();
-    expect(screen.getByText('当前使用中')).toBeInTheDocument();
+    const profilesList = screen.getByRole('list', { name: '已保存模型档案列表' });
+    expect(within(profilesList).getByText('已存密钥')).toBeInTheDocument();
+    expect(within(profilesList).getByText('未配置密钥')).toBeInTheDocument();
+    expect(within(profilesList).getByText('当前使用中')).toBeInTheDocument();
 
     // Activating a profile missing its key shows error and offers one-click edit jump
     fireEvent.click(screen.getByRole('button', { name: '启用' }));
@@ -699,7 +864,12 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存档案' }));
     await waitFor(() => expect(putBodies).toHaveLength(1));
     expect(putBodies[0]?.url).toContain('/api/provider/profiles/deepseek-daily');
-    expect(putBodies[0]?.body).toMatchObject({ clear_api_key: true, activate: false });
+    expect(putBodies[0]?.body).toMatchObject({
+      name: 'DeepSeek 日常',
+      label: 'DeepSeek 日常',
+      clear_api_key: true,
+      activate: false,
+    });
     expect(putBodies[0]?.body.api_key).toBeUndefined();
 
     // Deleting active profile requires confirm and shows non-alarming continuation notice
@@ -712,5 +882,122 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     for (const call of setItemSpy.mock.calls) {
       expect(String(call[1])).not.toContain('sk-');
     }
+  });
+
+  it('ProviderProfilesSection enforces strict apiKeyMode mutual exclusion for probe and save (key vs env)', async () => {
+    const probeBodies: Array<Record<string, unknown>> = [];
+    const putBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/api/provider/probe') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        probeBodies.push(body);
+        return jsonResponse({
+          reachable: true,
+          models: [{ id: 'local-qwen', context_window: 32768, max_output_tokens: 4096 }],
+          matched_model: null,
+          error: null,
+        });
+      }
+      if (url.includes('/api/provider/profiles/') && method === 'PUT') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        putBodies.push({ url, body });
+        return jsonResponse({
+          ok: true,
+          profile: {
+            id: url.split('/').pop() ?? 'profile',
+            label: String(body.label ?? body.name ?? 'profile'),
+            kind: String(body.kind ?? 'openai_chat'),
+            base_url: String(body.base_url ?? ''),
+            model: String(body.model ?? ''),
+            api_key_env: typeof body.api_key_env === 'string' ? body.api_key_env : '',
+            has_api_key: !body.clear_api_key,
+            has_saved_api_key: !body.clear_api_key,
+            api_key_source: body.api_key_env ? 'env' : 'none',
+            max_tokens: 4096,
+            auto_compact_percent: 80,
+          },
+          active_profile_id: null,
+          provider_config: BASE_PROVIDER_CONFIG,
+        });
+      }
+      return jsonResponse({ ok: false, error: `Unexpected ${method} ${url}` }, 404);
+    });
+
+    render(
+      <SettingsModal
+        open
+        initialTab="provider"
+        baseUrl="http://127.0.0.1:3000"
+        providerConfig={BASE_PROVIDER_CONFIG}
+        providerProfiles={[
+          {
+            id: 'saved-key-profile',
+            name: '已存明文档案',
+            label: '已存明文档案',
+            provider: 'openai-chat',
+            base_url: 'https://api.openai.com/v1',
+            model: 'gpt-4o-mini',
+            api_key_env: 'OPENAI_API_KEY',
+            has_api_key: true,
+            has_saved_api_key: true,
+            api_key_source: 'override',
+            max_tokens: 4096,
+            auto_compact_percent: 80,
+            input_modalities: ['text'],
+          },
+        ]}
+        activeProfileId={null}
+        onReconnect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    // Case A: key mode (new keyless local model) must omit api_key_env on probe and explicitly send api_key_env: null on save
+    fireEvent.click(screen.getByRole('button', { name: '新增模型' }));
+    fireEvent.change(screen.getByLabelText('档案名称'), { target: { value: '本机免密模型' } });
+    fireEvent.change(screen.getByLabelText('档案标识（ID）'), { target: { value: 'local-free' } });
+    fireEvent.change(screen.getByLabelText('服务地址（Base URL）'), {
+      target: { value: 'http://127.0.0.1:11434/v1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '探测可用模型' }));
+
+    await waitFor(() => expect(probeBodies).toHaveLength(1));
+    expect('api_key_env' in probeBodies[0]!).toBe(false);
+    expect('api_key' in probeBodies[0]!).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '保存档案' }));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0]?.url).toContain('/api/provider/profiles/local-free');
+    expect('api_key_env' in putBodies[0]!.body).toBe(true);
+    expect(putBodies[0]?.body.api_key_env).toBeNull();
+    expect('api_key' in putBodies[0]!.body).toBe(false);
+
+    // Case B: switching an override-key profile to env mode must omit plaintext api_key on probe/save and auto-send clear_api_key: true
+    fireEvent.click(screen.getByRole('button', { name: '编辑档案 已存明文档案' }));
+    fireEvent.change(screen.getByLabelText('API Key（可选）'), {
+      target: { value: 'sk-temp-should-not-leak' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '引用环境变量' }));
+    fireEvent.change(screen.getByLabelText('密钥环境变量名'), {
+      target: { value: 'ALT_OPENAI_KEY' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '探测可用模型' }));
+
+    await waitFor(() => expect(probeBodies).toHaveLength(2));
+    expect(probeBodies[1]?.api_key_env).toBe('ALT_OPENAI_KEY');
+    expect('api_key' in probeBodies[1]!).toBe(false);
+    expect('profile_id' in probeBodies[1]!).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '保存档案' }));
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(putBodies[1]?.url).toContain('/api/provider/profiles/saved-key-profile');
+    expect(putBodies[1]?.body).toMatchObject({
+      api_key_env: 'ALT_OPENAI_KEY',
+      clear_api_key: true,
+    });
+    expect('api_key' in putBodies[1]!.body).toBe(false);
   });
 });

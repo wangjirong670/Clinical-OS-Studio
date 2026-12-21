@@ -22,6 +22,7 @@ export interface ReviewPanelProps {
   caseId: string | null;
   branchName: string | null;
   refreshNonce?: number;
+  readOnly?: boolean;
   pendingCorrectionOid?: string | null;
   onClearPendingCorrection?: () => void;
   onMergeSucceeded?: (params: {
@@ -55,6 +56,7 @@ export function ReviewPanel({
   caseId,
   branchName,
   refreshNonce = 0,
+  readOnly = false,
   pendingCorrectionOid = null,
   onClearPendingCorrection,
   onMergeSucceeded,
@@ -250,6 +252,7 @@ export function ReviewPanel({
   }
 
   const isPhysicallyLocked =
+    readOnly ||
     isPreviewStale ||
     !previewData ||
     gate.state === 'FAIL' ||
@@ -257,9 +260,11 @@ export function ReviewPanel({
     Boolean(previewData?.preview.has_conflicts) ||
     ackTuple === null;
 
-  const openConfirmDisabled = loading || !previewData || isPreviewStale || isPhysicallyLocked;
+  const openConfirmDisabled =
+    readOnly || loading || !previewData || isPreviewStale || isPhysicallyLocked;
 
   const handleSaveDraft = async (filePath: string, content: string) => {
+    if (readOnly) return;
     const targetThreadKey = threadKeyRef.current;
     setSavingDraft(true);
     setSaveDraftError(null);
@@ -335,11 +340,13 @@ export function ReviewPanel({
               }
             }}
             title={
-              isPreviewStale
-                ? '草稿已有新改动，核验快照已过期，请先重新核验'
-                : isPhysicallyLocked
-                  ? '门禁未通过或存在冲突，已物理锁死合并'
-                  : '核对并确认·留痕后合入正式病历'
+              readOnly
+                ? '该病例已归档（只读模式），无法编辑或合入'
+                : isPreviewStale
+                  ? '草稿已有新改动，核验快照已过期，请先重新核验'
+                  : isPhysicallyLocked
+                    ? '门禁未通过或存在冲突，已物理锁死合并'
+                    : '核对并确认·留痕后合入正式病历'
             }
             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             style={{
@@ -353,6 +360,23 @@ export function ReviewPanel({
           </button>
         </div>
       </div>
+
+      {readOnly && (
+        <div
+          role="status"
+          data-testid="review-archived-readonly"
+          className="flex items-start gap-2 p-3 text-xs leading-relaxed"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>该病例已归档（只读模式），可查阅核验与差异，但不可编辑草稿或确认合入。</span>
+        </div>
+      )}
 
       {isPreviewStale && (
         <div
@@ -445,7 +469,7 @@ export function ReviewPanel({
             onViewModeChange={setViewMode}
             editingPath={editingPath}
             renderFileActions={(diff) =>
-              !diff.is_binary && editingPath !== diff.path ? (
+              !readOnly && !diff.is_binary && editingPath !== diff.path ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -481,7 +505,7 @@ export function ReviewPanel({
           />
 
           <ConfirmMergeModal
-            open={confirmOpen}
+            open={confirmOpen && !readOnly}
             baseUrl={baseUrl}
             caseId={caseId}
             branchName={branchName}

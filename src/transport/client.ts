@@ -1,5 +1,47 @@
 import { resolveBaseUrl } from '../config/connection';
-import type { ApiErrorPayload, HealthResponse, VerifyReport } from './types';
+import type {
+  ApiErrorPayload,
+  BackendProviderKind,
+  HealthResponse,
+  ProviderKind,
+  VerifyReport,
+} from './types';
+
+/**
+ * Normalizes backend snake_case or frontend kebab-case provider protocol identifiers
+ * into canonical frontend ProviderKind without silently rewriting valid kinds to openai-chat.
+ */
+export function normalizeProviderKind(raw?: string | null): ProviderKind {
+  if (typeof raw !== 'string') return 'mock';
+  const normalized = raw.trim().toLowerCase().replace(/_/g, '-');
+  switch (normalized) {
+    case 'openai-chat':
+    case 'openai-responses':
+    case 'anthropic-messages':
+    case 'mock':
+      return normalized;
+    default:
+      return 'mock';
+  }
+}
+
+/**
+ * Converts frontend kebab-case or backend snake_case provider protocol identifiers
+ * into LuoYin backend canonical snake_case format.
+ */
+export function toBackendProviderKind(raw?: string | null): BackendProviderKind {
+  switch (normalizeProviderKind(raw)) {
+    case 'openai-chat':
+      return 'openai_chat';
+    case 'openai-responses':
+      return 'openai_responses';
+    case 'anthropic-messages':
+      return 'anthropic_messages';
+    case 'mock':
+    default:
+      return 'mock';
+  }
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -150,5 +192,8 @@ export async function checkHealth(baseUrlOverride?: string): Promise<HealthRespo
     });
   }
 
-  return payload;
+  return {
+    ...payload,
+    provider: normalizeProviderKind(payload.provider),
+  };
 }

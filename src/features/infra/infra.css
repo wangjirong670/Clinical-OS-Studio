@@ -7,6 +7,7 @@
   justify-content: center;
   padding: 24px;
   background-color: var(--bg-scrim);
+  animation: paper-scrim-in 140ms var(--ease-out);
 }
 
 .infra-dialog {
@@ -16,11 +17,12 @@
   max-width: 620px;
   max-height: min(84vh, 720px);
   overflow: hidden;
-  background-color: var(--bg-elevated);
+  background-color: var(--bg-modal);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-modal);
   color: var(--ink-primary);
+  animation: paper-modal-in 150ms var(--ease-out);
 }
 
 .infra-dialog--wide {
@@ -171,27 +173,44 @@
 }
 
 .infra-input,
-.infra-select,
 .infra-textarea {
   width: 100%;
+  box-sizing: border-box;
   padding: 7px 10px;
   font-size: 12px;
+  line-height: 1.4;
   color: var(--ink-primary);
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
   outline: none;
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.infra-input {
+  min-height: 36px;
+}
+
+.infra-input::placeholder,
+.infra-textarea::placeholder {
+  color: var(--ink-muted);
+  opacity: 0.85;
 }
 
 .infra-input:focus,
-.infra-select:focus,
 .infra-textarea:focus {
   border-color: var(--accent-border);
 }
 
+.infra-input:focus-visible,
+.infra-textarea:focus-visible {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
 .infra-input:disabled,
-.infra-select:disabled,
 .infra-textarea:disabled {
   opacity: 0.6;
   cursor: not-allowed;
@@ -278,10 +297,19 @@
   color: var(--ink-primary);
 }
 
+.infra-icon-btn:focus-visible,
+.infra-btn:focus-visible,
+.infra-switch:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 2px;
+}
+
 .infra-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 24px;
+  box-sizing: border-box;
   padding: 2px 7px;
   font-size: 11px;
   line-height: 1.4;
@@ -339,8 +367,16 @@
 }
 
 .infra-muted {
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 1.5;
   color: var(--ink-muted);
+}
+
+.infra-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
 }
 
 .infra-seg-group {
@@ -450,11 +486,12 @@
   max-width: 780px;
   height: min(82vh, 620px);
   overflow: hidden;
-  background-color: var(--bg-elevated);
+  background-color: var(--bg-modal);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal);
   color: var(--ink-primary);
+  animation: paper-modal-in 150ms var(--ease-out);
 }
 
 .infra-settings-layout {
@@ -576,4 +613,175 @@
   margin: 0;
   font-size: 12px;
   color: var(--ink-muted);
+}
+
+.infra-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.infra-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.infra-group-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+}
+
+.infra-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.infra-textarea--compact {
+  min-height: 84px;
+}
+
+.infra-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.infra-checkbox-row input[type='checkbox'] {
+  flex-shrink: 0;
+}
+
+.infra-key-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.infra-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.infra-chip-remove:hover {
+  opacity: 1;
+  background-color: var(--bg-hover);
+}
+
+.infra-list-item--muted {
+  background-color: var(--bg-surface);
+}
+
+.infra-list-item--muted .infra-list-title,
+.infra-list-item--muted > .infra-list-row .font-semibold {
+  color: var(--ink-secondary);
+}
+
+.infra-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-fail-bg);
+  border: 1px solid var(--color-fail-border);
+  color: var(--color-fail);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.infra-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 30px;
+  height: 16px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-selection);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.infra-switch[aria-checked='true'] {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.infra-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.infra-switch-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background-color: var(--ink-muted);
+  border: 1px solid var(--border-hairline);
+  box-sizing: border-box;
+  transform: translateX(0);
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.infra-switch[aria-checked='true'] .infra-switch-thumb {
+  background-color: var(--accent-ink);
+  border-color: transparent;
+  transform: translateX(14px);
+}
+
+.infra-btn--sm {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  box-sizing: border-box;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  gap: 4px;
+}
+
+.infra-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.infra-plugin-hint {
+  font-size: 11px;
+  color: var(--ink-muted);
+  line-height: 1.45;
 }

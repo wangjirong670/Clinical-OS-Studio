@@ -23,9 +23,9 @@
   touch-action: none;
   cursor: grab;
   transition:
-    border-color var(--dur-fast) var(--ease-standard),
-    background-color var(--dur-fast) var(--ease-standard),
-    box-shadow var(--dur-fast) var(--ease-standard);
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
   outline: none;
 }
 
@@ -153,7 +153,7 @@
   letter-spacing: 0.01em;
   white-space: nowrap;
   cursor: inherit;
-  transition: color var(--dur-fast) var(--ease-standard);
+  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .reasoning-capsule--compact .reasoning-capsule__segment {

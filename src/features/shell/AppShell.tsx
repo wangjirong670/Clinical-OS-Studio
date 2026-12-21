@@ -1,9 +1,11 @@
-import { AlertTriangle, FileCheck2, PanelLeftOpen, Settings2, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, FileCheck2, PanelLeftOpen, Settings2, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { getBrandingConfig } from '../../config/branding';
 import { getPolicyConfig } from '../../config/policy';
 import { isMacDesktop, pickDirectory } from '../../desktop/bridge';
 import { useActiveThread } from '../../state/store';
+import { getLedgerDisplayName } from '../../transport/ledgers';
+import type { McpDiagnosticItem } from '../../transport/types';
 import {
   SourceObservationPanel,
   TimelineLedgerPanel,
@@ -68,10 +70,30 @@ export function AppShell() {
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsEditProfileId, setSettingsEditProfileId] = useState<string | null>(null);
+  const [catalogRefreshNonce, setCatalogRefreshNonce] = useState(0);
+  const [composerPrefill, setComposerPrefill] = useState<{
+    text: string;
+    requestId: number;
+  } | null>(null);
+  const prefillSeqRef = useRef(0);
 
   const openProviderSettings = (editProfileId?: string) => {
     setSettingsEditProfileId(editProfileId ?? null);
     setSettingsOpen(true);
+  };
+
+  const handleRefreshPluginsAndCatalog = async () => {
+    await Promise.allSettled([ws.refreshWorkspaceStatus(), ws.refreshSourceFiles()]);
+    setCatalogRefreshNonce((n) => n + 1);
+  };
+
+  const handleStartPluginAuthoring = (draftPrompt: string) => {
+    setPluginsOpen(false);
+    prefillSeqRef.current += 1;
+    setComposerPrefill({
+      text: draftPrompt,
+      requestId: prefillSeqRef.current,
+    });
   };
 
   const observationAttachments = useMemo<ObservationAttachmentItem[]>(() => {
@@ -94,6 +116,19 @@ export function AppShell() {
     }
     return items;
   }, [activeThread.messages]);
+
+  const mcpDiagnostics = useMemo<McpDiagnosticItem[]>(() => {
+    const warnings = ws.workspaceStatus?.mcp_warnings;
+    if (!Array.isArray(warnings)) return [];
+    return warnings
+      .filter((message): message is string => typeof message === 'string' && message.trim().length > 0)
+      .map((message) => ({
+        path: 'mcp',
+        source: 'runtime',
+        server: null,
+        message,
+      }));
+  }, [ws.workspaceStatus?.mcp_warnings]);
 
   if (ws.connectionStatus === 'connecting' && !ws.health) {
     return (
@@ -124,8 +159,12 @@ export function AppShell() {
   }
 
   const isCaseContext = ws.activeCaseId !== null && ws.activeCaseDetail !== null;
+  const activeCaseDisplayName = isCaseContext
+    ? getLedgerDisplayName(ws.activeCaseDetail!)
+    : null;
+  const isActiveCaseArchived = Boolean(isCaseContext && ws.activeCaseDetail!.archived);
   const activeTitle = isCaseContext
-    ? ws.activeCaseDetail!.name
+    ? activeCaseDisplayName!
     : activeThread.sessionId
       ? ws.getSessionSummary(activeThread.sessionId) ?? activeThread.sessionId
       : '未分组 · 纯问答';
@@ -149,6 +188,7 @@ export function AppShell() {
   );
 
   const hasNotices =
+    isActiveCaseArchived ||
     ws.isReadOnlyNoKey ||
     Boolean(ws.workspaceError) ||
     hasExternalRewrite ||
@@ -243,6 +283,9 @@ export function AppShell() {
           void ws.selectCase(caseId);
         }}
         onCreateCase={ws.createNewCase}
+        onRenameCase={ws.renameCase}
+        onArchiveCase={ws.setCaseArchived}
+        onDeleteCase={ws.removeUnsealedCase}
         onSelectSession={(sid, scope) => {
           if (!scope) {
             setDrawerOpen(false);
@@ -297,6 +340,7 @@ export function AppShell() {
                 activeBranch={ws.activeBranch}
                 branches={ws.activeCaseDetail!.branches}
                 hasMultipleWorkBranches={ws.hasMultipleWorkBranches}
+                readOnly={isActiveCaseArchived}
                 onSelectBranch={(br) => void ws.selectBranch(br)}
                 onCreateWorkBranch={(name) => ws.createNewWorkBranch(name)}
                 onDeleteWorkBranch={(name) => ws.deleteWorkBranch(name)}
@@ -334,6 +378,43 @@ export function AppShell() {
         {hasNotices && (
           <div className="shrink-0 px-6 pt-2">
             <div className="mx-auto w-full max-w-[var(--reader-max-width)] space-y-2">
+              {isActiveCaseArchived && ws.activeCaseId && (
+                <div
+                  role="status"
+                  data-testid="archived-case-banner"
+                  className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 'var(--radius-md)',
+                    color: 'var(--ink-secondary)',
+                  }}
+                >
+                  <div className="flex items-center gap-2">
+                    <Archive
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: 'var(--ink-muted)' }}
+                      aria-hidden="true"
+                    />
+                    <span>该病例已归档（只读模式，可查阅时间线与导出）</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void ws.setCaseArchived(ws.activeCaseId!, false)}
+                    className="inline-flex shrink-0 items-center gap-1 px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-border)]"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-hairline)',
+                      borderRadius: 'var(--radius-sm)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
+                    取消归档以继续接诊
+                  </button>
+                </div>
+              )}
+
               {ws.isReadOnlyNoKey && (
                 <div
                   role="status"
@@ -485,7 +566,7 @@ export function AppShell() {
             baseUrl={ws.baseUrl}
             provider={ws.health?.provider}
             modelName={ws.health?.model_display_name || ws.health?.model}
-            caseName={isCaseContext ? ws.activeCaseDetail!.name : null}
+            caseName={activeCaseDisplayName}
             activeBranch={ws.activeBranch}
             sessionId={activeThread.sessionId}
             mainFilesCount={ws.activeCaseDetail?.main_files?.length ?? 0}
@@ -508,7 +589,6 @@ export function AppShell() {
             activeCaseId={ws.activeCaseId}
             activeBranch={ws.activeBranch}
             provider={ws.health?.provider}
-            inputModalities={ws.providerConfig?.input_modalities ?? ws.health?.input_modalities}
             modelName={ws.health?.model_display_name || ws.health?.model}
             contextWindowTokens={
               ws.providerConfig?.context_window_tokens ?? ws.health?.context_window_tokens
@@ -524,6 +604,9 @@ export function AppShell() {
             onSwitchProfile={ws.switchProviderProfile}
             onOpenModelSettings={openProviderSettings}
             disabledReadOnly={ws.isReadOnlyNoKey}
+            disabledArchived={isActiveCaseArchived}
+            prefillRequest={composerPrefill}
+            catalogRefreshNonce={catalogRefreshNonce}
             onEnsureWorkBranch={ws.ensureWorkBranchForSend}
             onSessionRegistered={ws.registerSessionId}
           />
@@ -534,7 +617,7 @@ export function AppShell() {
         open={drawerOpen && isCaseContext}
         activeTab={drawerTab}
         onTabChange={setDrawerTab}
-        caseName={ws.activeCaseDetail?.name ?? null}
+        caseName={activeCaseDisplayName}
         branchName={ws.activeBranch}
         onClose={() => setDrawerOpen(false)}
         extraCards={extraDrawerCards}
@@ -545,6 +628,7 @@ export function AppShell() {
             caseId={ws.activeCaseId}
             branchName={ws.activeBranch}
             refreshNonce={reviewRefreshNonce}
+            readOnly={isActiveCaseArchived}
             pendingCorrectionOid={pendingCorrectionOid}
             onClearPendingCorrection={() => setPendingCorrectionOid(null)}
             onInspectSource={handleInspectSource}
@@ -561,7 +645,7 @@ export function AppShell() {
             caseId={ws.activeCaseId}
             baseUrl={ws.baseUrl}
             mainHistory={ws.activeCaseDetail?.main_history ?? []}
-            onOpenMergeCorrection={handleOpenMergeCorrection}
+            onOpenMergeCorrection={isActiveCaseArchived ? undefined : handleOpenMergeCorrection}
           />
         }
         sourcesContent={
@@ -583,15 +667,19 @@ export function AppShell() {
         locked={policy.lockSourceMounts}
         onPickDirectory={ws.isDesktop ? () => pickDirectory('选择只读临床资料目录') : undefined}
         onMountsChanged={async () => {
-          await Promise.allSettled([ws.refreshSourceFiles(), ws.refreshWorkspaceStatus()]);
+          await handleRefreshPluginsAndCatalog();
         }}
         onClose={() => setSourcesMountsOpen(false)}
       />
 
       <PluginsModal
         open={pluginsOpen}
+        baseUrl={ws.baseUrl}
         plugins={ws.workspaceStatus?.plugins ?? []}
-        onRefresh={() => void ws.refreshWorkspaceStatus()}
+        diagnostics={ws.workspaceStatus?.plugin_diagnostics ?? []}
+        onRefresh={() => void handleRefreshPluginsAndCatalog()}
+        onPluginsChanged={handleRefreshPluginsAndCatalog}
+        onStartPluginAuthoring={handleStartPluginAuthoring}
         onClose={() => setPluginsOpen(false)}
       />
 
@@ -608,6 +696,7 @@ export function AppShell() {
         branch={ws.activeBranch}
         sessionId={activeThread.sessionId}
         mcpServers={ws.workspaceStatus?.mcp_servers ?? []}
+        mcpDiagnostics={mcpDiagnostics}
         isDesktop={ws.isDesktop}
         managedBackend={ws.managedBackend}
         usingManagedBackend={ws.usingManagedBackend}

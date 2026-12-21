@@ -1,10 +1,18 @@
-import { buildQueryString, requestJson } from './client';
+import {
+  buildQueryString,
+  normalizeProviderKind,
+  requestJson,
+  toBackendProviderKind,
+} from './client';
 import type {
   AddSourceMountInput,
   AddSourceMountResponse,
+  DoctorPluginDiagnostic,
+  McpServerSummary,
   MountsResponse,
+  PluginInfo,
+  PluginSkillInfo,
   ProviderConfig,
-  ProviderKind,
   RemoveSourceMountResponse,
   SourceContextResponse,
   SourceFileInfo,
@@ -14,18 +22,123 @@ import type {
   WorkspaceStatus,
 } from './types';
 
+export { normalizeProviderKind, toBackendProviderKind };
+
+export function normalizePluginInfo(raw: unknown): PluginInfo {
+  const rec = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const sourceFileCount =
+    typeof rec.source_file_count === 'number' && Number.isFinite(rec.source_file_count)
+      ? rec.source_file_count
+      : undefined;
+  const hasMcp = Boolean(rec.has_mcp ?? rec.has_mcp_config ?? false);
+  const skills: Array<string | PluginSkillInfo> = Array.isArray(rec.skills)
+    ? rec.skills
+        .map((item): string | PluginSkillInfo | null => {
+          if (typeof item === 'string') return item;
+          if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).name === 'string') {
+            const s = item as Record<string, unknown>;
+            const entry: PluginSkillInfo = { name: s.name as string };
+            if (typeof s.qualified_name === 'string') entry.qualified_name = s.qualified_name;
+            if (typeof s.description === 'string') entry.description = s.description;
+            return entry;
+          }
+          return null;
+        })
+        .filter((x): x is string | PluginSkillInfo => x !== null)
+    : [];
+
+  return {
+    ...rec,
+    name: typeof rec.name === 'string' ? rec.name : '',
+    version: typeof rec.version === 'string' ? rec.version : undefined,
+    description: typeof rec.description === 'string' ? rec.description : undefined,
+    enabled: typeof rec.enabled === 'boolean' ? rec.enabled : true,
+    skills,
+    has_sources:
+      typeof rec.has_sources === 'boolean'
+        ? rec.has_sources
+        : typeof sourceFileCount === 'number'
+          ? sourceFileCount > 0
+          : false,
+    has_mcp: hasMcp,
+    ...(typeof rec.has_mcp_config === 'boolean' ? { has_mcp_config: rec.has_mcp_config } : {}),
+    ...(sourceFileCount !== undefined ? { source_file_count: sourceFileCount } : {}),
+  };
+}
+
+export function normalizeMcpServerSummary(raw: unknown): McpServerSummary {
+  const rec = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const enabled = typeof rec.enabled === 'boolean' ? rec.enabled : true;
+  return {
+    name: typeof rec.name === 'string' ? rec.name : '',
+    source: typeof rec.source === 'string' ? rec.source : 'user',
+    transport: typeof rec.transport === 'string' ? rec.transport : 'stdio',
+    enabled,
+    read_only: typeof rec.read_only === 'boolean' ? rec.read_only : true,
+    status: typeof rec.status === 'string' ? rec.status : enabled ? 'unknown' : 'disabled',
+    tools: Array.isArray(rec.tools)
+      ? rec.tools.filter((t): t is string => typeof t === 'string')
+      : [],
+    error: typeof rec.error === 'string' ? rec.error : null,
+    ...(rec.command !== undefined
+      ? { command: typeof rec.command === 'string' ? rec.command : null }
+      : {}),
+    ...(Array.isArray(rec.args)
+      ? { args: rec.args.filter((a): a is string => typeof a === 'string') }
+      : {}),
+    ...(Array.isArray(rec.env_keys)
+      ? { env_keys: rec.env_keys.filter((k): k is string => typeof k === 'string') }
+      : {}),
+    ...(rec.url !== undefined
+      ? { url: typeof rec.url === 'string' ? rec.url : null }
+      : {}),
+    ...(Array.isArray(rec.header_keys)
+      ? { header_keys: rec.header_keys.filter((k): k is string => typeof k === 'string') }
+      : {}),
+  };
+}
+
+export function normalizePluginDiagnostics(raw: unknown): DoctorPluginDiagnostic[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((d) =>
+    typeof d === 'string' ? { message: d } : (d as DoctorPluginDiagnostic),
+  );
+}
+
+export function normalizeWorkspaceStatus(raw: unknown): WorkspaceStatus {
+  const rec = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const rawProvider =
+    typeof rec.provider === 'string'
+      ? rec.provider
+      : typeof rec.kind === 'string'
+        ? rec.kind
+        : undefined;
+  return {
+    ...(rec as unknown as WorkspaceStatus),
+    ok: Boolean(rec.ok),
+    ...(rawProvider !== undefined ? { provider: normalizeProviderKind(rawProvider) } : {}),
+    plugins: Array.isArray(rec.plugins) ? rec.plugins.map(normalizePluginInfo) : [],
+    plugin_diagnostics: Array.isArray(rec.plugin_diagnostics)
+      ? normalizePluginDiagnostics(rec.plugin_diagnostics)
+      : undefined,
+    mcp_servers: Array.isArray(rec.mcp_servers)
+      ? rec.mcp_servers.map(normalizeMcpServerSummary)
+      : undefined,
+  };
+}
+
 export function normalizeProviderConfig(raw: unknown): ProviderConfig {
   const rec = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
   const inner = (
     typeof rec.config === 'object' && rec.config !== null ? rec.config : rec
   ) as Record<string, unknown>;
-  const provider = (
+  const provider = normalizeProviderKind(
     typeof inner.provider === 'string'
       ? inner.provider
       : typeof inner.kind === 'string'
         ? inner.kind
-        : 'mock'
-  ) as ProviderKind;
+        : undefined,
+  );
 
   return {
     has_api_key: Boolean(inner.has_api_key),
@@ -80,10 +193,11 @@ export function normalizeSourceMountsOverview(raw: unknown): SourceMountsOvervie
 }
 
 export async function getWorkspaceStatus(baseUrl?: string): Promise<WorkspaceStatus> {
-  return requestJson<WorkspaceStatus>('/api/workspace/status', {
+  const raw = await requestJson<unknown>('/api/workspace/status', {
     method: 'GET',
     baseUrl,
   });
+  return normalizeWorkspaceStatus(raw);
 }
 
 export async function getProviderConfig(baseUrl?: string): Promise<ProviderConfig> {

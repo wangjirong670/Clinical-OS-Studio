@@ -7,6 +7,7 @@ export interface BranchSwitcherProps {
   activeBranch: string;
   branches: BranchInfo[];
   hasMultipleWorkBranches?: boolean;
+  readOnly?: boolean;
   onSelectBranch: (branchName: string) => void;
   onCreateWorkBranch: (customName?: string) => Promise<{ ok: boolean; error?: string }>;
   onDeleteWorkBranch?: (branchName: string) => Promise<{ ok: boolean; error?: string }>;
@@ -16,6 +17,7 @@ export function BranchSwitcher({
   activeBranch,
   branches,
   hasMultipleWorkBranches = false,
+  readOnly = false,
   onSelectBranch,
   onCreateWorkBranch,
   onDeleteWorkBranch,
@@ -62,7 +64,7 @@ export function BranchSwitcher({
 
   const handleCreate = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (creating) return;
+    if (readOnly || creating) return;
     setCreating(true);
     setError(null);
     const res = await onCreateWorkBranch(customName.trim() || undefined);
@@ -76,7 +78,7 @@ export function BranchSwitcher({
   };
 
   const handleConfirmDelete = async (branchName: string) => {
-    if (!onDeleteWorkBranch || deletingBranch) return;
+    if (readOnly || !onDeleteWorkBranch || deletingBranch) return;
     setDeletingBranch(branchName);
     setError(null);
     const res = await onDeleteWorkBranch(branchName);
@@ -193,7 +195,7 @@ export function BranchSwitcher({
                       )}
                     </button>
 
-                    {!isMain && onDeleteWorkBranch && (
+                    {!isMain && !readOnly && onDeleteWorkBranch && (
                       <button
                         type="button"
                         aria-label={`删除草稿 ${formatBranchHumanLabel(branch.name)}`}
@@ -256,51 +258,59 @@ export function BranchSwitcher({
             className="mt-2 space-y-2 pt-2"
             style={{ borderTop: '1px solid var(--border-subtle)' }}
           >
-            <button
-              type="button"
-              disabled={creating}
-              onClick={() => void handleCreate()}
-              className="flex w-full items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--border-hairline)',
-                borderRadius: 'var(--radius-sm)',
-                color: 'var(--ink-primary)',
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              {creating ? '正在创建…' : '新建草稿'}
-            </button>
-
-            <form onSubmit={(e) => void handleCreate(e)} className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={customName}
-                onChange={(e) => setCustomName(e.target.value)}
-                placeholder="可选：自定义草稿名"
-                className="min-w-0 flex-1 px-2 py-1 text-xs outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  border: '1px solid var(--border-subtle)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--ink-primary)',
-                }}
-              />
-              {customName.trim().length > 0 && (
+            {readOnly ? (
+              <p className="px-1 py-1 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                该病例已归档（只读模式），取消归档后可新建或删除草稿。
+              </p>
+            ) : (
+              <>
                 <button
-                  type="submit"
+                  type="button"
                   disabled={creating}
-                  className="shrink-0 px-2 py-1 text-xs font-medium"
+                  onClick={() => void handleCreate()}
+                  className="flex w-full items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
                   style={{
-                    backgroundColor: 'var(--ink-primary)',
-                    color: 'var(--bg-elevated)',
+                    backgroundColor: 'var(--bg-surface)',
+                    border: '1px solid var(--border-hairline)',
                     borderRadius: 'var(--radius-sm)',
+                    color: 'var(--ink-primary)',
                   }}
                 >
-                  创建
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  {creating ? '正在创建…' : '新建草稿'}
                 </button>
-              )}
-            </form>
+
+                <form onSubmit={(e) => void handleCreate(e)} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={customName}
+                    onChange={(e) => setCustomName(e.target.value)}
+                    placeholder="可选：自定义草稿名"
+                    className="min-w-0 flex-1 px-2 py-1 text-xs outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  />
+                  {customName.trim().length > 0 && (
+                    <button
+                      type="submit"
+                      disabled={creating}
+                      className="shrink-0 px-2 py-1 text-xs font-medium"
+                      style={{
+                        backgroundColor: 'var(--ink-primary)',
+                        color: 'var(--bg-elevated)',
+                        borderRadius: 'var(--radius-sm)',
+                      }}
+                    >
+                      创建
+                    </button>
+                  )}
+                </form>
+              </>
+            )}
 
             {error && (
               <p className="px-1 text-xs" style={{ color: 'var(--color-fail)' }}>

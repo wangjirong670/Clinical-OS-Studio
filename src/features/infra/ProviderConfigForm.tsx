@@ -1,12 +1,18 @@
 import { AlertTriangle, Check, Lock, RefreshCw, Sparkles } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { probeProviderModels, updateProviderConfig } from '../../transport/system';
+import { CustomSelect } from '../../components/CustomSelect';
+import {
+  normalizeProviderKind,
+  probeProviderModels,
+  updateProviderConfig,
+} from '../../transport/system';
 import type {
   ModelMetadata,
   ProviderConfig,
   ProviderKind,
   ReasoningEffort,
 } from '../../transport/types';
+import './provider-settings.css';
 
 export interface ProviderConfigFormProps {
   baseUrl: string;
@@ -16,11 +22,11 @@ export interface ProviderConfigFormProps {
   onSaved?: (config?: ProviderConfig) => Promise<void> | void;
 }
 
-const PROVIDER_OPTIONS: Array<{ value: ProviderKind; label: string; hint: string }> = [
-  { value: 'openai-chat', label: 'OpenAI 兼容对话', hint: 'DeepSeek / Qwen / OpenAI Chat Completions' },
-  { value: 'openai-responses', label: 'OpenAI Responses', hint: 'OpenAI Responses 接口' },
-  { value: 'anthropic-messages', label: 'Anthropic Messages', hint: 'Claude 系列原生接口' },
-  { value: 'mock', label: '本地演示模式（Mock）', hint: '无需密钥，仅用于界面体验与演练' },
+const PROVIDER_OPTIONS: Array<{ value: ProviderKind; label: string }> = [
+  { value: 'openai-chat', label: 'OpenAI 兼容对话' },
+  { value: 'openai-responses', label: 'OpenAI Responses' },
+  { value: 'anthropic-messages', label: 'Anthropic Messages' },
+  { value: 'mock', label: '本地演示模式（Mock）' },
 ];
 
 const REASONING_EFFORT_OPTIONS: Array<{ value: '' | ReasoningEffort; label: string }> = [
@@ -31,23 +37,11 @@ const REASONING_EFFORT_OPTIONS: Array<{ value: '' | ReasoningEffort; label: stri
   { value: 'high', label: '高' },
 ];
 
-function normalizeReasoningEffort(raw?: string | null): ReasoningEffort | null {
+function normalizeEffortSelect(raw?: string | null): '' | ReasoningEffort {
   if (raw === 'off' || raw === 'low' || raw === 'medium' || raw === 'high') {
     return raw;
   }
-  return null;
-}
-
-function normalizeProviderKind(raw?: string | null): ProviderKind {
-  if (
-    raw === 'openai-chat' ||
-    raw === 'openai-responses' ||
-    raw === 'anthropic-messages' ||
-    raw === 'mock'
-  ) {
-    return raw;
-  }
-  return 'openai-chat';
+  return '';
 }
 
 function defaultBaseUrlForProvider(provider: ProviderKind): string {
@@ -74,7 +68,9 @@ export function ProviderConfigForm({
     normalizeProviderKind(initialConfig?.provider),
   );
   const [serviceBaseUrl, setServiceBaseUrl] = useState<string>(
-    () => initialConfig?.base_url || defaultBaseUrlForProvider(normalizeProviderKind(initialConfig?.provider)),
+    () =>
+      initialConfig?.base_url ||
+      defaultBaseUrlForProvider(normalizeProviderKind(initialConfig?.provider)),
   );
   const [apiKeyMode, setApiKeyMode] = useState<'key' | 'env'>(() =>
     initialConfig?.api_key_source === 'override'
@@ -86,9 +82,6 @@ export function ProviderConfigForm({
   const [apiKey, setApiKey] = useState('');
   const [apiKeyEnv, setApiKeyEnv] = useState(() => initialConfig?.api_key_env ?? '');
   const [model, setModel] = useState(() => initialConfig?.model ?? '');
-  const [modelDisplayName, setModelDisplayName] = useState(
-    () => initialConfig?.model_display_name ?? '',
-  );
   const [contextWindowTokens, setContextWindowTokens] = useState<string>(() =>
     initialConfig?.context_window_tokens ? String(initialConfig.context_window_tokens) : '',
   );
@@ -98,13 +91,8 @@ export function ProviderConfigForm({
   const [autoCompactPercent, setAutoCompactPercent] = useState<string>(() =>
     String(initialConfig?.auto_compact_percent ?? 80),
   );
-  const [inputModalities, setInputModalities] = useState<string[]>(() =>
-    Array.isArray(initialConfig?.input_modalities) && initialConfig.input_modalities.length > 0
-      ? initialConfig.input_modalities
-      : ['text'],
-  );
-  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort | null>(() =>
-    normalizeReasoningEffort(initialConfig?.reasoning_effort),
+  const [reasoningEffort, setReasoningEffort] = useState<'' | ReasoningEffort>(() =>
+    normalizeEffortSelect(initialConfig?.reasoning_effort),
   );
 
   const [probing, setProbing] = useState(false);
@@ -122,18 +110,12 @@ export function ProviderConfigForm({
     setProvider(normalized);
     setServiceBaseUrl(initialConfig.base_url || defaultBaseUrlForProvider(normalized));
     setModel(initialConfig.model || '');
-    setModelDisplayName(initialConfig.model_display_name ?? '');
     setContextWindowTokens(
       initialConfig.context_window_tokens ? String(initialConfig.context_window_tokens) : '',
     );
     setMaxTokens(initialConfig.max_tokens ? String(initialConfig.max_tokens) : '4096');
     setAutoCompactPercent(String(initialConfig.auto_compact_percent ?? 80));
-    setInputModalities(
-      Array.isArray(initialConfig.input_modalities) && initialConfig.input_modalities.length > 0
-        ? initialConfig.input_modalities
-        : ['text'],
-    );
-    setReasoningEffort(normalizeReasoningEffort(initialConfig.reasoning_effort));
+    setReasoningEffort(normalizeEffortSelect(initialConfig.reasoning_effort));
     if (initialConfig.api_key_source === 'override') {
       setApiKeyMode('key');
     } else if (initialConfig.api_key_env) {
@@ -146,17 +128,11 @@ export function ProviderConfigForm({
 
   const applyModelMetadata = (meta: ModelMetadata) => {
     setModel(meta.id);
-    setModelDisplayName(meta.display_name ?? meta.id);
     if (typeof meta.context_window === 'number' && meta.context_window > 0) {
       setContextWindowTokens(String(meta.context_window));
     }
     if (typeof meta.max_output_tokens === 'number' && meta.max_output_tokens > 0) {
       setMaxTokens(String(meta.max_output_tokens));
-    }
-    if (Array.isArray(meta.input_modalities) && meta.input_modalities.length > 0) {
-      setInputModalities(meta.input_modalities);
-    } else {
-      setInputModalities(['text']);
     }
     setSaveSuccess(null);
   };
@@ -169,13 +145,16 @@ export function ProviderConfigForm({
     setSaveSuccess(null);
 
     try {
+      const kind = normalizeProviderKind(provider);
+      const trimmedEnv = apiKeyEnv.trim();
       const result = await probeProviderModels(
         {
-          provider,
+          kind,
+          provider: kind,
           base_url: serviceBaseUrl.trim(),
           model: model.trim() || undefined,
           api_key: apiKeyMode === 'key' && apiKey.trim() ? apiKey.trim() : undefined,
-          api_key_env: apiKeyMode === 'env' && apiKeyEnv.trim() ? apiKeyEnv.trim() : undefined,
+          api_key_env: apiKeyMode === 'env' && trimmedEnv ? trimmedEnv : undefined,
         },
         baseUrl,
       );
@@ -222,9 +201,8 @@ export function ProviderConfigForm({
 
     const parsedMaxTokens = Number(maxTokens);
     const parsedCompactPct = Number(autoCompactPercent);
-    const parsedContextWindow = contextWindowTokens.trim()
-      ? Number(contextWindowTokens)
-      : undefined;
+    const shouldClearContext = contextWindowTokens.trim().length === 0;
+    const parsedContextWindow = shouldClearContext ? null : Number(contextWindowTokens);
 
     if (!Number.isFinite(parsedMaxTokens) || parsedMaxTokens <= 0) {
       setSaveError('最大输出长度必须为正整数');
@@ -235,12 +213,15 @@ export function ProviderConfigForm({
       return;
     }
     if (
-      parsedContextWindow !== undefined &&
+      parsedContextWindow !== null &&
       (!Number.isFinite(parsedContextWindow) || parsedContextWindow < 1024)
     ) {
       setSaveError('上下文窗口长度不能小于 1024 tokens');
       return;
     }
+
+    const shouldClearEffort = reasoningEffort === '' || reasoningEffort === 'off';
+    const kind = normalizeProviderKind(provider);
 
     setSaving(true);
     setSaveError(null);
@@ -249,17 +230,21 @@ export function ProviderConfigForm({
     try {
       await updateProviderConfig(
         {
-          provider,
+          provider: kind,
           base_url: trimmedUrl,
           model: trimmedModel,
-          model_display_name: modelDisplayName.trim() || undefined,
           api_key: apiKeyMode === 'key' && apiKey.trim() ? apiKey.trim() : undefined,
           api_key_env: apiKeyMode === 'env' && apiKeyEnv.trim() ? apiKeyEnv.trim() : undefined,
-          context_window_tokens: parsedContextWindow,
+          context_window_tokens: shouldClearContext ? null : Math.round(parsedContextWindow!),
+          ...(shouldClearContext ? { clear_context_window: true } : {}),
           max_tokens: Math.round(parsedMaxTokens),
           auto_compact_percent: Math.round(parsedCompactPct),
-          input_modalities: inputModalities.length > 0 ? inputModalities : ['text'],
-          reasoning_effort: reasoningEffort,
+          input_modalities:
+            Array.isArray(initialConfig?.input_modalities) && initialConfig.input_modalities.length > 0
+              ? initialConfig.input_modalities
+              : ['text'],
+          reasoning_effort: shouldClearEffort ? null : reasoningEffort,
+          ...(shouldClearEffort ? { clear_reasoning_effort: true } : {}),
         },
         baseUrl,
       );
@@ -273,10 +258,8 @@ export function ProviderConfigForm({
     }
   };
 
-  const supportsImage = inputModalities.includes('image');
-
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
+    <form onSubmit={(e) => void handleSubmit(e)} className="provider-config-form">
       {locked && (
         <div className="infra-banner infra-banner--neutral" role="status">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -284,33 +267,27 @@ export function ProviderConfigForm({
         </div>
       )}
 
-      <div className="infra-grid-2">
+      <div className="provider-form-grid">
         <div className="infra-field">
           <label htmlFor="provider-kind-select" className="infra-label">
             接口类型
           </label>
-          <select
+          <CustomSelect<ProviderKind>
             id="provider-kind-select"
-            className="infra-select"
             value={provider}
+            options={PROVIDER_OPTIONS}
             disabled={locked}
-            onChange={(e) => {
-              const next = normalizeProviderKind(e.target.value);
+            onChange={(nextRaw) => {
+              const next = normalizeProviderKind(nextRaw);
               setProvider(next);
-              if (!initialConfig || initialConfig.provider !== next) {
+              if (!initialConfig || normalizeProviderKind(initialConfig.provider) !== next) {
                 setServiceBaseUrl(defaultBaseUrlForProvider(next));
               }
               setProbedModels([]);
               setProbeDone(false);
               setProbeError(null);
             }}
-          >
-            {PROVIDER_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+          />
         </div>
 
         <div className="infra-field">
@@ -331,7 +308,7 @@ export function ProviderConfigForm({
 
       {provider !== 'mock' && (
         <div className="infra-field">
-          <div className="infra-list-row">
+          <div className="provider-field-head">
             <span className="infra-label">密钥来源</span>
             <div className="infra-seg-group" role="group" aria-label="密钥来源方式">
               <button
@@ -385,7 +362,7 @@ export function ProviderConfigForm({
       )}
 
       <div className="infra-field">
-        <div className="infra-list-row">
+        <div className="provider-field-head">
           <label htmlFor="provider-model-id" className="infra-label">
             模型名称
           </label>
@@ -423,7 +400,6 @@ export function ProviderConfigForm({
           <div className="infra-model-list" role="listbox" aria-label="探测到的可用模型">
             {probedModels.map((item) => {
               const selected = item.id === model;
-              const hasVision = item.input_modalities?.includes('image');
               return (
                 <button
                   key={item.id}
@@ -438,14 +414,11 @@ export function ProviderConfigForm({
                     {selected && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
                     <span className="truncate infra-mono">{item.id}</span>
                   </span>
-                  <span className="flex shrink-0 items-center gap-1">
-                    {item.context_window ? (
-                      <span className="infra-chip">
-                        {Math.round(item.context_window / 1000)}k
-                      </span>
-                    ) : null}
-                    {hasVision && <span className="infra-chip">视觉</span>}
-                  </span>
+                  {item.context_window ? (
+                    <span className="infra-chip">
+                      {Math.round(item.context_window / 1000)}k
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
@@ -453,7 +426,7 @@ export function ProviderConfigForm({
         </div>
       )}
 
-      <div className="infra-grid-2">
+      <div className="provider-form-grid">
         <div className="infra-field">
           <label htmlFor="provider-context-window" className="infra-label">
             上下文窗口（tokens）
@@ -466,7 +439,7 @@ export function ProviderConfigForm({
             value={contextWindowTokens}
             disabled={locked}
             onChange={(e) => setContextWindowTokens(e.target.value)}
-            placeholder="自动或如 128000"
+            placeholder="留空自动推断（>= 1024）"
           />
         </div>
 
@@ -486,7 +459,7 @@ export function ProviderConfigForm({
         </div>
       </div>
 
-      <div className="infra-grid-2">
+      <div className="provider-form-grid">
         <div className="infra-field">
           <label htmlFor="provider-compact-pct" className="infra-label">
             自动压缩阈值（%）
@@ -495,7 +468,7 @@ export function ProviderConfigForm({
             id="provider-compact-pct"
             type="number"
             min={10}
-            max={99}
+            max={95}
             className="infra-input infra-input--mono"
             value={autoCompactPercent}
             disabled={locked}
@@ -504,46 +477,22 @@ export function ProviderConfigForm({
         </div>
 
         <div className="infra-field">
-          <span className="infra-label">输入模态</span>
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="infra-chip">文本</span>
-            <label className="inline-flex cursor-pointer items-center gap-1 text-xs" style={{ color: 'var(--ink-secondary)' }}>
-              <input
-                type="checkbox"
-                checked={supportsImage}
-                disabled={locked}
-                onChange={(e) => {
-                  setInputModalities(e.target.checked ? ['text', 'image'] : ['text']);
-                }}
-              />
-              <span>支持图片视觉输入</span>
-            </label>
-          </div>
+          <label htmlFor="provider-reasoning-effort" className="infra-label">
+            默认思考强度
+          </label>
+          <CustomSelect<'' | ReasoningEffort>
+            id="provider-reasoning-effort"
+            value={reasoningEffort}
+            options={REASONING_EFFORT_OPTIONS}
+            disabled={locked || provider === 'anthropic-messages'}
+            onChange={(nextEffort) => setReasoningEffort(normalizeEffortSelect(nextEffort))}
+          />
+          {provider === 'anthropic-messages' && (
+            <p className="provider-hint-inline">
+              当前协议（Anthropic Messages）安全忽略思考强度设置，避免多步工具调用异常。
+            </p>
+          )}
         </div>
-      </div>
-
-      <div className="infra-field">
-        <label htmlFor="provider-reasoning-effort" className="infra-label">
-          默认思考强度
-        </label>
-        <select
-          id="provider-reasoning-effort"
-          className="infra-select"
-          value={reasoningEffort ?? ''}
-          disabled={locked || provider === 'anthropic-messages'}
-          onChange={(e) => setReasoningEffort(normalizeReasoningEffort(e.target.value))}
-        >
-          {REASONING_EFFORT_OPTIONS.map((opt) => (
-            <option key={opt.value || 'default'} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        {provider === 'anthropic-messages' && (
-          <p className="infra-muted">
-            当前协议（Anthropic Messages）安全忽略思考强度设置，避免多步工具调用异常。
-          </p>
-        )}
       </div>
 
       {saveError && (

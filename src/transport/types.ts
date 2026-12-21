@@ -1,4 +1,6 @@
 export type ProviderKind = 'openai-chat' | 'openai-responses' | 'anthropic-messages' | 'mock';
+export type BackendProviderKind = 'openai_chat' | 'openai_responses' | 'anthropic_messages' | 'mock';
+export type ProviderKindInput = ProviderKind | BackendProviderKind;
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
 export type ApiKeySource = 'override' | 'env' | 'none';
 export type OverallVerificationStatus = 'PASS' | 'UNVERIFIED' | 'FAIL';
@@ -28,13 +30,22 @@ export interface HealthResponse {
   active_profile_id?: string | null;
 }
 
+export interface PluginSkillInfo {
+  name: string;
+  qualified_name?: string;
+  description?: string;
+}
+
 export interface PluginInfo {
   name: string;
   version?: string;
   description?: string;
-  skills?: Array<string | { name: string; description?: string }>;
+  enabled?: boolean;
+  skills?: Array<string | PluginSkillInfo>;
   has_sources?: boolean;
   has_mcp?: boolean;
+  has_mcp_config?: boolean;
+  source_file_count?: number;
   [key: string]: unknown;
 }
 
@@ -42,10 +53,67 @@ export interface McpServerSummary {
   name: string;
   source: string;
   transport: string;
-  status: string;
-  error?: string | null;
-  tools: string[];
+  enabled?: boolean;
   read_only: boolean;
+  status: string;
+  tools: string[];
+  error?: string | null;
+  command?: string | null;
+  args?: string[];
+  env_keys?: string[];
+  url?: string | null;
+  header_keys?: string[];
+}
+
+export interface UpsertMcpServerInput {
+  transport: 'stdio' | 'http' | string;
+  enabled?: boolean;
+  read_only?: boolean;
+  command?: string | null;
+  args?: string[];
+  env?: Record<string, string | null>;
+  clear_env_keys?: string[];
+  url?: string | null;
+  headers?: Record<string, string | null>;
+  clear_header_keys?: string[];
+  [key: string]: unknown;
+}
+
+export interface ListMcpServersResponse {
+  ok: true;
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  warnings?: string[];
+  mcp_servers: McpServerSummary[];
+}
+
+export interface UpsertMcpServerResponse {
+  ok: true;
+  server?: McpServerSummary;
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  warnings?: string[];
+  mcp_servers: McpServerSummary[];
+}
+
+export interface ImportMcpJsonResponse {
+  ok: true;
+  imported?: string[];
+  skipped?: string[];
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  warnings?: string[];
+  mcp_servers: McpServerSummary[];
+}
+
+export interface DeleteMcpServerResponse {
+  ok: true;
+  name: string;
+  deleted: boolean;
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  warnings?: string[];
+  mcp_servers: McpServerSummary[];
 }
 
 export interface McpDiagnosticItem {
@@ -66,7 +134,64 @@ export interface ReloadMcpResponse {
   mcp_enabled?: boolean;
   mcp_tool_count?: number;
   warnings?: string[];
+  mcp_servers: McpServerSummary[];
   mcp: McpSummary;
+}
+
+export interface ListPluginsResponse {
+  ok: true;
+  plugins: PluginInfo[];
+  diagnostics?: DoctorPluginDiagnostic[];
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  mcp_warnings?: string[];
+  mcp_servers?: McpServerSummary[];
+}
+
+export interface ImportPluginResponse {
+  ok: true;
+  plugin?: PluginInfo;
+  plugins: PluginInfo[];
+  diagnostics?: DoctorPluginDiagnostic[];
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  mcp_warnings?: string[];
+  mcp_servers?: McpServerSummary[];
+}
+
+export interface SetPluginEnabledResponse {
+  ok: true;
+  name?: string;
+  enabled?: boolean;
+  plugin?: PluginInfo;
+  plugins: PluginInfo[];
+  diagnostics?: DoctorPluginDiagnostic[];
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  mcp_warnings?: string[];
+  mcp_servers?: McpServerSummary[];
+}
+
+export interface DeletePluginResponse {
+  ok: true;
+  name: string;
+  deleted: boolean;
+  plugins: PluginInfo[];
+  diagnostics?: DoctorPluginDiagnostic[];
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  mcp_warnings?: string[];
+  mcp_servers?: McpServerSummary[];
+}
+
+export interface ReloadPluginsResponse {
+  ok: true;
+  plugins: PluginInfo[];
+  diagnostics?: DoctorPluginDiagnostic[];
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  mcp_warnings?: string[];
+  mcp_servers?: McpServerSummary[];
 }
 
 export interface WorkspaceStatus {
@@ -125,6 +250,7 @@ export type ProviderConfigView = ProviderConfig;
 export interface ProviderProfileView {
   id: string;
   name: string;
+  label?: string;
   provider: ProviderKind;
   base_url: string;
   model: string;
@@ -148,7 +274,8 @@ export interface ProviderProfilesListResponse {
 
 export interface UpsertProviderProfileInput {
   name: string;
-  provider: ProviderKind;
+  label?: string;
+  provider: ProviderKindInput;
   base_url: string;
   model: string;
   model_display_name?: string | null;
@@ -156,10 +283,12 @@ export interface UpsertProviderProfileInput {
   api_key?: string | null;
   clear_api_key?: boolean;
   context_window_tokens?: number | null;
+  clear_context_window?: boolean;
   max_tokens?: number;
   auto_compact_percent?: number;
   input_modalities?: string[];
-  reasoning_effort?: ReasoningEffort | null;
+  reasoning_effort?: ReasoningEffort | string | null;
+  clear_reasoning_effort?: boolean;
   activate?: boolean;
 }
 
@@ -187,7 +316,8 @@ export interface ModelMetadata {
 }
 
 export interface ProviderProbeInput {
-  provider: ProviderKind;
+  provider?: ProviderKindInput;
+  kind?: ProviderKindInput;
   base_url: string;
   api_key_env?: string;
   api_key?: string;
@@ -203,17 +333,19 @@ export interface ProviderProbeResult {
 }
 
 export interface UpdateProviderConfigInput {
-  provider: ProviderKind;
+  provider: ProviderKindInput;
   base_url: string;
   model: string;
   model_display_name?: string;
   api_key_env?: string;
   api_key?: string;
-  context_window_tokens?: number;
+  context_window_tokens?: number | null;
+  clear_context_window?: boolean;
   max_tokens: number;
   auto_compact_percent: number;
   input_modalities: string[];
-  reasoning_effort?: ReasoningEffort | null;
+  reasoning_effort?: ReasoningEffort | string | null;
+  clear_reasoning_effort?: boolean;
 }
 
 export interface OperatorInstructionsView {
@@ -332,6 +464,11 @@ export type MonotonicityInfo =
 export interface LedgerSummary {
   ledger_id: string;
   name: string;
+  display_name?: string | null;
+  archived?: boolean;
+  archived_at?: string | null;
+  sealed_count?: number;
+  can_delete?: boolean;
   main_head: string;
   branch_count?: number;
   stale_lock_count?: number;
@@ -341,6 +478,23 @@ export interface LedgerSummary {
 }
 
 export type CaseSummary = LedgerSummary;
+
+export interface UpdateLedgerMetaInput {
+  display_name?: string | null;
+  archived?: boolean;
+}
+
+export interface UpdateLedgerMetaResponse {
+  ok: true;
+  ledger: LedgerSummary;
+}
+
+export interface DeleteLedgerResponse {
+  ok: true;
+  deleted: true;
+  ledger_id: string;
+  deleted_sessions: number;
+}
 
 export interface MainFileRef {
   blob_oid: string;

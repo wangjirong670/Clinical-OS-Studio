@@ -378,9 +378,9 @@ describe('S7 inline draft editing + ConfirmMergeModal + system_receipt', () => {
     expect(within(dialog).queryByText(/Confirmed-By/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/\(Subject\)/)).not.toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText('就诊类型'), {
-      target: { value: 'outpatient' },
-    });
+    fireEvent.click(within(dialog).getByLabelText('就诊类型'));
+    const encounterListbox = await screen.findByRole('listbox');
+    fireEvent.click(within(encounterListbox).getByRole('option', { name: '门诊（outpatient）' }));
     fireEvent.change(within(dialog).getByLabelText('补充说明'), {
       target: { value: '门诊复查无特殊不适' },
     });
@@ -461,8 +461,13 @@ describe('S7 inline draft editing + ConfirmMergeModal + system_receipt', () => {
     expect(submitBtn).toBeDisabled();
 
     const select = within(dialog).getByLabelText('被冲正历史记录');
-    expect(select).toHaveTextContent('2026-12-01 · 首诊入院记录（mh-12345）');
-    fireEvent.change(select, { target: { value: 'mh-1234567890' } });
+    fireEvent.click(select);
+    const historyListbox = await screen.findByRole('listbox');
+    const targetOption = within(historyListbox).getByRole('option', {
+      name: /2026-12-01 · 首诊入院记录（mh-12345）/,
+    });
+    expect(targetOption).toBeInTheDocument();
+    fireEvent.click(targetOption);
     // Slot 2 gate: correction requires non-empty objective body
     expect(submitBtn).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText('冲正依据'), {
@@ -768,8 +773,8 @@ describe('S7 inline draft editing + ConfirmMergeModal + system_receipt', () => {
     fireEvent.click(openBtn);
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText('临床记录类型')).toHaveValue('correction');
-    expect(within(dialog).getByLabelText('被冲正历史记录')).toHaveValue(targetOid);
+    expect(within(dialog).getByLabelText('临床记录类型')).toHaveTextContent('红字冲正');
+    expect(within(dialog).getByLabelText('被冲正历史记录')).toHaveTextContent(targetOid.slice(0, 8));
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClear).toHaveBeenCalledTimes(1);

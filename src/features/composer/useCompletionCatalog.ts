@@ -60,8 +60,9 @@ export function useCompletionCatalog(params: {
   activeCaseId: string | null;
   activeBranch: string | null;
   branchHead: string | null;
+  refreshNonce?: number;
 }) {
-  const { baseUrl, activeCaseId, activeBranch, branchHead } = params;
+  const { baseUrl, activeCaseId, activeBranch, branchHead, refreshNonce = 0 } = params;
 
   const [sourceFiles, setSourceFiles] = useState<SourceFileInfo[]>([]);
   const [mounts, setMounts] = useState<MountsResponse['mounts'] | null>(null);
@@ -78,7 +79,7 @@ export function useCompletionCatalog(params: {
     setSourceFiles([]);
     setMounts(null);
     setPlugins([]);
-  }, [baseUrl]);
+  }, [baseUrl, refreshNonce]);
 
   useEffect(() => {
     loadedCaseKeyRef.current = null;

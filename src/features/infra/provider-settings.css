@@ -1,0 +1,197 @@
+/* 模型服务设置与当前生效模型只读卡（素纸 Token，不侵入 infra.css） */
+
+.provider-active-card {
+  gap: 10px;
+  background-color: var(--bg-elevated);
+  border-color: var(--border-hairline);
+}
+
+.provider-active-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.provider-active-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.provider-active-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.provider-active-key {
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.provider-active-value {
+  color: var(--ink-primary);
+  min-width: 0;
+  word-break: break-all;
+}
+
+.provider-profile-active {
+  border-color: var(--border-strong);
+  background-color: var(--bg-surface);
+}
+
+/* 新建 / 编辑档案与首次引导配置表单统一节奏 */
+.provider-editor-card {
+  gap: 14px;
+  padding: 16px;
+  border-color: var(--border-strong);
+  background-color: var(--bg-elevated);
+}
+
+.provider-config-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.provider-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.provider-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+  align-items: start;
+}
+
+@media (max-width: 560px) {
+  .provider-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.provider-editor-card .infra-field,
+.provider-config-form .infra-field {
+  gap: 6px;
+}
+
+.provider-editor-card .infra-label,
+.provider-config-form .infra-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+
+.provider-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  flex-wrap: wrap;
+}
+
+/* 输入框与 CustomSelect（md = 36px）严格等高与基线对齐 */
+.provider-editor-card .infra-input,
+.provider-config-form .infra-input {
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  background-color: var(--bg-input);
+  color: var(--ink-primary);
+  border-color: var(--border-hairline);
+}
+
+.provider-editor-card .infra-input:focus-visible,
+.provider-config-form .infra-input:focus-visible {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* 提高亮暗双主题下的占位符可读性 */
+.provider-editor-card .infra-input::placeholder,
+.provider-config-form .infra-input::placeholder {
+  color: var(--ink-muted);
+  opacity: 0.9;
+}
+
+/* 密钥模式分段切换器紧致等高 */
+.provider-editor-card .infra-seg-group,
+.provider-config-form .infra-seg-group {
+  align-items: center;
+  min-height: 30px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+}
+
+.provider-editor-card .infra-seg-btn,
+.provider-config-form .infra-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.provider-editor-card .infra-btn,
+.provider-config-form .infra-btn {
+  min-height: 30px;
+  padding: 0 11px;
+}
+
+/* 次级提示文案：保持克制同时兼顾亮暗主题可读对比度 */
+.provider-hint-inline {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  opacity: 0.9;
+}
+
+.provider-clear-key-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.provider-clear-key-toggle input[type='checkbox'] {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.provider-editor-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}

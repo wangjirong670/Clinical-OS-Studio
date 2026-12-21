@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   Cpu,
   Globe,
+  KeyRound,
   Lock,
   Palette,
   Plug,
+  Plus,
   RefreshCw,
   UserCog,
   X,
@@ -42,9 +44,14 @@ import type {
 import { ClinicianPrefsPanel } from './ClinicianPrefsModal';
 import { DoctorPanel } from './DoctorModal';
 import { McpPanel } from './McpModal';
-import { ProviderConfigForm } from './ProviderConfigForm';
-import { ProviderProfilesSection } from './ProviderProfilesSection';
+import {
+  formatKeySourceSummary,
+  formatProviderKindLabel,
+  getProfileLabel,
+  ProviderProfilesSection,
+} from './ProviderProfilesSection';
 import './infra.css';
+import './provider-settings.css';
 
 export type SettingsTab =
   | 'provider'
@@ -224,18 +231,28 @@ export function SettingsModal({
   const [accentPref, setAccentPref] = useState<AccentPreference>(() => getAccentPreference());
   const [density, setDensity] = useState<UiDensity>(() => getLocalDensity() ?? policy.density);
   const [restartingLocal, setRestartingLocal] = useState(false);
+  const [saveCurrentNonce, setSaveCurrentNonce] = useState(0);
 
   useEffect(() => {
     setDraftUrl(baseUrl);
   }, [baseUrl]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setSaveCurrentNonce(0);
+      return;
+    }
     setActiveTab(initialEditProfileId ? 'provider' : initialTab);
     setThemePref(getThemePreference());
     setAccentPref(getAccentPreference());
     setDensity(getLocalDensity() ?? getPolicyConfig().density);
   }, [open, initialTab, initialEditProfileId]);
+
+  useEffect(() => {
+    if (activeTab !== 'provider' && saveCurrentNonce !== 0) {
+      setSaveCurrentNonce(0);
+    }
+  }, [activeTab, saveCurrentNonce]);
 
   useEffect(() => {
     if (!open) return;
@@ -361,36 +378,92 @@ export function SettingsModal({
               <p className="infra-settings-page-desc">{currentNav.desc}</p>
             </div>
 
-            {activeTab === 'provider' && (
-              <>
-                <ProviderProfilesSection
-                  baseUrl={baseUrl}
-                  profiles={providerProfiles}
-                  activeProfileId={activeProfileId ?? providerConfig?.active_profile_id ?? null}
-                  currentConfig={providerConfig}
-                  locked={policy.lockProviderConfig}
-                  initialEditProfileId={initialEditProfileId}
-                  onClearInitialEdit={onClearInitialEditProfile}
-                  onProfilesChanged={onProviderSaved}
-                  onSwitchProfile={onSwitchProfile}
-                />
-                <section className="infra-section" aria-label="模型服务设置">
-                  <div className="infra-section-header">
-                    <h4 className="infra-section-title">当前模型配置</h4>
-                    <span className="infra-muted">
-                      直接修改并保存当前模型（不会改动上方已保存列表）
-                    </span>
-                  </div>
-                  <ProviderConfigForm
+            {activeTab === 'provider' && (() => {
+              const resolvedActiveId = activeProfileId ?? providerConfig?.active_profile_id ?? null;
+              const matchedActiveProfile = resolvedActiveId
+                ? providerProfiles.find((p) => p.id === resolvedActiveId) ?? null
+                : null;
+              const canSaveCurrentAsProfile =
+                !policy.lockProviderConfig && Boolean(providerConfig) && !matchedActiveProfile;
+
+              return (
+                <>
+                  <section
+                    className="infra-section provider-active-card"
+                    aria-label="当前生效模型"
+                  >
+                    <div className="provider-active-card-head">
+                      <div className="provider-active-title-row">
+                        <h4 className="infra-section-title">当前生效模型</h4>
+                        {matchedActiveProfile ? (
+                          <span className="infra-chip">
+                            已关联档案：{getProfileLabel(matchedActiveProfile)}
+                          </span>
+                        ) : (
+                          <span className="infra-chip">未关联档案（环境变量/启动参数）</span>
+                        )}
+                      </div>
+                      {canSaveCurrentAsProfile && (
+                        <button
+                          type="button"
+                          className="infra-btn infra-btn--secondary"
+                          onClick={() => setSaveCurrentNonce((n) => n + 1)}
+                        >
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          另存为模型档案
+                        </button>
+                      )}
+                    </div>
+
+                    {providerConfig ? (
+                      <div className="provider-active-meta">
+                        <span className="provider-active-key">接口协议</span>
+                        <span className="provider-active-value">
+                          {formatProviderKindLabel(providerConfig.provider)}
+                        </span>
+                        <span className="provider-active-key">模型标识</span>
+                        <span className="provider-active-value infra-mono">
+                          {providerConfig.model || '未设置'}
+                        </span>
+                        <span className="provider-active-key">服务地址</span>
+                        <span className="provider-active-value infra-mono">
+                          {providerConfig.base_url || '—'}
+                        </span>
+                        <span className="provider-active-key">密钥来源</span>
+                        <span className="provider-active-value flex flex-wrap items-center gap-1.5">
+                          <span className="infra-chip">
+                            <KeyRound className="h-3 w-3" aria-hidden="true" />
+                            {formatKeySourceSummary(providerConfig)}
+                          </span>
+                        </span>
+                        <span className="provider-active-key">窗口与压缩</span>
+                        <span className="provider-active-value">
+                          {providerConfig.context_window_tokens
+                            ? `窗口 ${Math.round(providerConfig.context_window_tokens / 1000)}k`
+                            : '窗口自动'}
+                          {` · 自动压缩 ${providerConfig.auto_compact_percent}%`}
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="infra-muted">尚未读取到当前模型配置。</p>
+                    )}
+                  </section>
+
+                  <ProviderProfilesSection
                     baseUrl={baseUrl}
-                    initialConfig={providerConfig}
+                    profiles={providerProfiles}
+                    activeProfileId={resolvedActiveId}
+                    currentConfig={providerConfig}
                     locked={policy.lockProviderConfig}
-                    submitLabel="保存模型配置"
-                    onSaved={onProviderSaved}
+                    initialEditProfileId={initialEditProfileId}
+                    onClearInitialEdit={onClearInitialEditProfile}
+                    createFromConfigNonce={saveCurrentNonce}
+                    onProfilesChanged={onProviderSaved}
+                    onSwitchProfile={onSwitchProfile}
                   />
-                </section>
-              </>
-            )}
+                </>
+              );
+            })()}
 
             {activeTab === 'connection' && (
               <>
