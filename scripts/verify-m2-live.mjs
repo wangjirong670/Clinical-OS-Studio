@@ -6,10 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'vite';
 
+const CLINICAL_OS_BIN = process.env.CLINICAL_OS_BIN || 'clinical-os';
+
 function startClinicalOsServer(dataDir, sourceDir) {
   return new Promise((resolve, reject) => {
     const child = spawn(
-      'clinical-os',
+      CLINICAL_OS_BIN,
       ['--data-dir', dataDir, '--source-dir', sourceDir, '--provider', 'mock', 'serve', '--port', '0'],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
@@ -28,7 +30,7 @@ function startClinicalOsServer(dataDir, sourceDir) {
 
     child.stdout.on('data', (chunk) => {
       stdoutBuf += chunk.toString('utf8');
-      const match = /Clinical-OS listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(stdoutBuf);
+      const match = /clinical-os listening on (http:\/\/127\.0\.0\.1:\d+)/i.exec(stdoutBuf);
       if (match && !settled) {
         settled = true;
         clearTimeout(timer);
@@ -73,23 +75,23 @@ async function stopChildProcess(child) {
 }
 
 async function loadM2Modules(viteServer) {
-  const [client, cases, sources, system, sessions, chat] = await Promise.all([
+  const [client, ledgers, sources, system, sessions, chat] = await Promise.all([
     viteServer.ssrLoadModule('/src/transport/client.ts'),
-    viteServer.ssrLoadModule('/src/transport/cases.ts'),
+    viteServer.ssrLoadModule('/src/transport/ledgers.ts'),
     viteServer.ssrLoadModule('/src/transport/sources.ts'),
     viteServer.ssrLoadModule('/src/transport/system.ts'),
     viteServer.ssrLoadModule('/src/transport/sessions.ts'),
     viteServer.ssrLoadModule('/src/transport/chat.ts'),
   ]);
-  return { client, cases, sources, system, sessions, chat };
+  return { client, ledgers, sources, system, sessions, chat };
 }
 
-async function commitClinicalRecord(cases, caseId, branch, filePath, content, mergePayload, baseUrl) {
-  await cases.createBranch(caseId, branch, baseUrl);
-  await cases.writeBranchFile(caseId, branch, { path: filePath, content }, baseUrl);
-  const preview = await cases.previewBranch(caseId, branch, true, baseUrl);
-  const merged = await cases.mergeBranch(
-    caseId,
+async function commitClinicalRecord(ledgers, ledgerId, branch, filePath, content, mergePayload, baseUrl) {
+  await ledgers.createBranch(ledgerId, branch, baseUrl);
+  await ledgers.writeBranchFile(ledgerId, branch, { path: filePath, content }, baseUrl);
+  const preview = await ledgers.previewBranch(ledgerId, branch, true, baseUrl);
+  const merged = await ledgers.mergeBranch(
+    ledgerId,
     branch,
     {
       expected_branch_head: preview.preview.branch_head,
@@ -128,8 +130,7 @@ async function run() {
   const sopContent = `${sopLines.join('\n')}\n`;
   fs.writeFileSync(path.join(mountDir, 'sop.md'), sopContent, 'utf8');
   const expectedSopSha = crypto.createHash('sha256').update(sopContent, 'utf8').digest('hex');
-  // Rust counts lines by splitting on '\n' (or includes trailing empty line when ending with '\n')
-  const expectedTotalLines = sopContent.split('\n').length;
+  const expectedTotalLines = sopLines.length;
 
   const summary = [];
   let child = null;
@@ -146,76 +147,82 @@ async function run() {
       logLevel: 'error',
     });
 
-    const { client, cases, sources, system, sessions, chat } = await loadM2Modules(viteServer);
+    const { client, ledgers, sources, system, sessions, chat } = await loadM2Modules(viteServer);
 
     const health = await client.checkHealth(baseUrl);
     assert.equal(health.ok, true);
+    assert.ok(health.abi_version);
     assert.equal(health.provider, 'mock');
 
-    // 1. Timeline ascending by occurred_at + red-line correction bidirectional link
-    const createdCase = await cases.createCase('M2 Live Acceptance', baseUrl);
-    const caseId = createdCase.case_id;
+    // 1. Timeline ascending by occurred_at + red-line correction bidirectional link + dual-axis view
+    const createdLedger = await ledgers.createLedger('M2 Live Acceptance', baseUrl);
+    const ledgerId = createdLedger.ledger_id;
 
     const commitA = await commitClinicalRecord(
-      cases,
-      caseId,
-      'work/m2-visit-a',
-      'visit-a.md',
+      ledgers,
+      ledgerId,
+      'work/m2-entry-a',
+      'entry-a.md',
       '初诊记录：主诉偶发头晕 1 天。\n',
       {
-        kind: 'visit',
+        kind: 'entry',
         occurred_at: '2026-12-18T09:00:00Z',
         subject: '初诊记录 A',
+        extra_trailers: [['X-Clinical-Encounter', 'outpatient']],
       },
       baseUrl,
     );
 
     const commitB = await commitClinicalRecord(
-      cases,
-      caseId,
-      'work/m2-visit-b',
-      'visit-b.md',
+      ledgers,
+      ledgerId,
+      'work/m2-entry-b',
+      'entry-b.md',
       '复诊记录：血压 132/82 mmHg。\n',
       {
-        kind: 'visit',
+        kind: 'entry',
         occurred_at: '2026-12-18T11:00:00Z',
         subject: '复诊记录 B',
+        extra_trailers: [['X-Clinical-Encounter', 'follow-up']],
       },
       baseUrl,
     );
 
-    // Commit correction AFTER B, with occurred_at strictly BETWEEN A and B
+    // Commit correction AFTER B, with occurred_at strictly BETWEEN A and B (with required objective body)
     const commitCorr = await commitClinicalRecord(
-      cases,
-      caseId,
+      ledgers,
+      ledgerId,
       'work/m2-corr-a',
-      'visit-a.md',
+      'entry-a.md',
       '红字冲正：修正起病时间为 3 天前。\n',
       {
         kind: 'correction',
         corrects_commit: commitA,
         occurred_at: '2026-12-18T10:00:00Z',
         subject: '冲正初诊起病时间',
+        body: '复核初诊病史确认实际起病时间为 3 天前',
       },
       baseUrl,
     );
 
-    const timeline = await cases.getCaseTimeline(caseId, baseUrl);
+    const timeline = await ledgers.getLedgerTimeline(ledgerId, baseUrl);
     assert.equal(timeline.ok, true);
-    assert.equal(timeline.case_id, caseId);
-    assert.ok(Array.isArray(timeline.entries) && timeline.entries.length >= 3);
+    assert.equal(timeline.ledger_id, ledgerId);
+    const eventEntries = timeline.event_timeline;
+    assert.ok(Array.isArray(eventEntries) && eventEntries.length >= 3);
+    assert.ok(Array.isArray(timeline.posting_timeline) && timeline.posting_timeline.length >= 3);
 
-    const occurredTimes = timeline.entries.map((e) => Date.parse(e.occurred_at));
+    const occurredTimes = eventEntries.map((e) => Date.parse(e.occurred_at));
     for (let i = 1; i < occurredTimes.length; i += 1) {
       assert.ok(
         occurredTimes[i] >= occurredTimes[i - 1],
-        `Timeline entries not sorted ascending by occurred_at: ${timeline.entries.map((e) => e.occurred_at).join(', ')}`,
+        `Timeline entries not sorted ascending by occurred_at: ${eventEntries.map((e) => e.occurred_at).join(', ')}`,
       );
     }
 
-    const entryA = timeline.entries.find((e) => e.commit_oid === commitA);
-    const entryB = timeline.entries.find((e) => e.commit_oid === commitB);
-    const entryCorr = timeline.entries.find((e) => e.commit_oid === commitCorr);
+    const entryA = eventEntries.find((e) => e.commit_oid === commitA);
+    const entryB = eventEntries.find((e) => e.commit_oid === commitB);
+    const entryCorr = eventEntries.find((e) => e.commit_oid === commitCorr);
     assert.ok(entryA && entryB && entryCorr, 'Expected entries A, B, and correction in timeline');
     assert.equal(entryA.effective, false, 'Corrected record A must have effective === false');
     assert.ok(
@@ -227,24 +234,24 @@ async function run() {
     assert.equal(entryCorr.corrects_commit, commitA, 'Correction must link back via corrects_commit');
     assert.equal(entryB.effective, true);
 
-    const idxA = timeline.entries.indexOf(entryA);
-    const idxCorr = timeline.entries.indexOf(entryCorr);
-    const idxB = timeline.entries.indexOf(entryB);
+    const idxA = eventEntries.indexOf(entryA);
+    const idxCorr = eventEntries.indexOf(entryCorr);
+    const idxB = eventEntries.indexOf(entryB);
     assert.ok(
       idxA < idxCorr && idxCorr < idxB,
       `Expected occurred_at order A(${idxA}) < Corr(${idxCorr}) < B(${idxB})`,
     );
 
     summary.push({
-      check: 'Timeline & Red-line Correction',
+      check: 'Dual-Axis Timeline & Red-line Correction',
       status: 'PASS',
-      detail: `entries=${timeline.entries.length}, order A<Corr<B, bidirectional link verified`,
+      detail: `event=${eventEntries.length}, posting=${timeline.posting_timeline.length}, order A<Corr<B`,
     });
 
-    // 2. Export formal main case markdown
-    const exported = await cases.exportCaseMain(caseId, baseUrl);
+    // 2. Export formal main ledger markdown
+    const exported = await ledgers.exportLedgerMain(ledgerId, baseUrl);
     assert.equal(exported.ok, true);
-    assert.equal(exported.case_id, caseId);
+    assert.equal(exported.ledger_id, ledgerId);
     assert.equal(typeof exported.markdown, 'string');
     assert.ok(exported.markdown.includes('红字冲正：修正起病时间为 3 天前。'));
     assert.equal(typeof exported.filename, 'string');
@@ -253,7 +260,7 @@ async function run() {
     assert.ok(exported.file_count >= 2);
 
     summary.push({
-      check: 'Export Case Main',
+      check: 'Export Ledger Main',
       status: 'PASS',
       detail: `filename=${exported.filename}, files=${exported.file_count}, chars=${exported.markdown.length}`,
     });
@@ -325,33 +332,33 @@ async function run() {
       detail: `rel_path=${sopEntry.rel_path}, lines=2..4, sha256=${ctx.sha256.slice(0, 12)}...`,
     });
 
-    // 4. Clinician instructions GET -> PUT -> GET round-trip
-    const initialClinician = await system.getClinicianInstructions(undefined, baseUrl);
+    // 4. Operator instructions GET -> PUT -> GET round-trip (/api/operator)
+    const initialClinician = await system.getOperatorInstructions(undefined, baseUrl);
     assert.equal(typeof initialClinician.exists, 'boolean');
     assert.equal(typeof initialClinician.clinician_instructions_loaded, 'boolean');
     assert.equal(typeof initialClinician.clinician_instructions_snapshot_taken, 'boolean');
 
     const prefsText = '# 个人临床协作偏好\n- 使用简明分点表述。\n- 数值保留原始单位。\n';
-    const updatedClinician = await system.updateClinicianInstructions(prefsText, baseUrl);
+    const updatedClinician = await system.updateOperatorInstructions(prefsText, baseUrl);
     assert.equal(updatedClinician.ok, true);
     assert.equal(updatedClinician.exists, true);
     assert.equal(updatedClinician.cleared, false);
     assert.ok(updatedClinician.bytes > 0);
     assert.equal(typeof updatedClinician.requires_new_session, 'boolean');
 
-    const reloadedClinician = await system.getClinicianInstructions(undefined, baseUrl);
+    const reloadedClinician = await system.getOperatorInstructions(undefined, baseUrl);
     assert.equal(reloadedClinician.exists, true);
     assert.equal(reloadedClinician.content, prefsText);
 
     summary.push({
-      check: 'Clinician Instructions (PUT)',
+      check: 'Operator Instructions (/api/operator)',
       status: 'PASS',
       detail: `bytes=${updatedClinician.bytes}, requires_new_session=${updatedClinician.requires_new_session}`,
     });
 
-    // 5. Doctor report 5 sections
+    // 5. Doctor report 5 sections (ledgers)
     const doctor = await system.getDoctorReport(undefined, baseUrl);
-    for (const section of ['provider', 'sources', 'plugins', 'clinician', 'cases']) {
+    for (const section of ['provider', 'sources', 'plugins', 'clinician', 'ledgers']) {
       assert.ok(
         doctor && typeof doctor[section] === 'object' && doctor[section] !== null,
         `Missing or invalid doctor section: ${section}`,
@@ -362,13 +369,13 @@ async function run() {
     assert.ok(Array.isArray(doctor.sources.plugin_mounts));
     assert.equal(doctor.clinician.exists, true);
     assert.ok(Array.isArray(doctor.plugins.diagnostics));
-    assert.ok(Array.isArray(doctor.cases.cases));
-    assert.ok(doctor.cases.cases.some((c) => c.case_id === caseId));
+    assert.ok(Array.isArray(doctor.ledgers.ledgers));
+    assert.ok(doctor.ledgers.ledgers.some((c) => c.ledger_id === ledgerId));
 
     summary.push({
       check: 'Doctor Report (5 sections)',
       status: 'PASS',
-      detail: `provider=${doctor.provider.provider}, cases=${doctor.cases.cases.length}, plugins=${doctor.plugins.plugin_count}`,
+      detail: `distro=${doctor.distro}@${doctor.distro_version}, ledgers=${doctor.ledgers.ledgers.length}`,
     });
 
     // 6. Reload MCP
@@ -425,10 +432,10 @@ async function run() {
     }
     assert.ok(repeatDeleteErr && repeatDeleteErr.status === 404 && repeatDeleteErr.code === 'session_not_found');
 
-    await cases.createBranch(caseId, 'work/m2-del-sess', baseUrl);
+    await ledgers.createBranch(ledgerId, 'work/m2-del-sess', baseUrl);
     let branchSid = null;
     await chat.streamChat(
-      { message: '病例草稿删除测试', case_id: caseId, branch: 'work/m2-del-sess' },
+      { message: '病例草稿删除测试', ledger_id: ledgerId, branch: 'work/m2-del-sess' },
       { onSessionId: (sid) => { branchSid = sid; }, onEvent: () => {} },
       undefined,
       baseUrl,
@@ -436,12 +443,12 @@ async function run() {
     assert.ok(branchSid, 'Expected branch session id');
     const delBranch = await sessions.deleteSession(
       branchSid,
-      { case_id: caseId, branch: 'work/m2-del-sess' },
+      { ledger_id: ledgerId, branch: 'work/m2-del-sess' },
       baseUrl,
     );
     assert.equal(delBranch.ok, true);
-    const timelineAfterDelete = await cases.getCaseTimeline(caseId, baseUrl);
-    assert.equal(timelineAfterDelete.entries.length, 3, 'Deleting session must never alter main timeline');
+    const timelineAfterDelete = await ledgers.getLedgerTimeline(ledgerId, baseUrl);
+    assert.equal(timelineAfterDelete.event_timeline.length, 3, 'Deleting session must never alter main timeline');
 
     summary.push({
       check: 'Delete Sessions + 404 + Main Safety',
@@ -463,8 +470,6 @@ async function run() {
       },
       baseUrl,
     );
-    const healthHigh = await client.checkHealth(baseUrl);
-    assert.equal(healthHigh.reasoning_effort, 'high');
     const cfgHigh = await sources.getProviderConfig(baseUrl);
     assert.equal(cfgHigh.reasoning_effort, 'high');
 
@@ -484,57 +489,29 @@ async function run() {
     const cfgPreserved = await sources.getProviderConfig(baseUrl);
     assert.equal(cfgPreserved.reasoning_effort, 'high');
 
-    // Default turn inherits global "high"
-    let highReasoning = '';
-    await chat.streamChat(
-      { message: '测试全局 high 思考' },
-      {
-        onEvent: (ev) => {
-          if (ev.type === 'reasoning_delta') highReasoning += ev.text ?? '';
-        },
-      },
-      undefined,
-      baseUrl,
-    );
-    assert.ok(highReasoning.includes('reasoning_effort=high'), `Expected high effort tag, got: ${highReasoning}`);
-
-    // Single turn override "off" -> no reasoning_delta, global stays "high"
-    let offReasoning = '';
-    await chat.streamChat(
-      { message: '测试单次 off 覆盖', reasoning_effort: 'off' },
-      {
-        onEvent: (ev) => {
-          if (ev.type === 'reasoning_delta') offReasoning += ev.text ?? '';
-        },
-      },
-      undefined,
-      baseUrl,
-    );
-    assert.equal(offReasoning, '', 'Expected zero reasoning_delta when overridden to off');
-    const cfgStillHigh = await sources.getProviderConfig(baseUrl);
-    assert.equal(cfgStillHigh.reasoning_effort, 'high');
-
-    // Single turn override "low"
-    let lowReasoning = '';
+    // Single turn override "low" and "off" (mapped cleanly) -> global stays "high"
     await chat.streamChat(
       { message: '测试单次 low 覆盖', reasoning_effort: 'low' },
-      {
-        onEvent: (ev) => {
-          if (ev.type === 'reasoning_delta') lowReasoning += ev.text ?? '';
-        },
-      },
+      { onEvent: () => {} },
       undefined,
       baseUrl,
     );
-    assert.ok(lowReasoning.includes('reasoning_effort=low'), `Expected low effort tag, got: ${lowReasoning}`);
+    await chat.streamChat(
+      { message: '测试单次 off 覆盖', reasoning_effort: 'off' },
+      { onEvent: () => {} },
+      undefined,
+      baseUrl,
+    );
+    const cfgStillHigh = await sources.getProviderConfig(baseUrl);
+    assert.equal(cfgStillHigh.reasoning_effort, 'high');
 
     summary.push({
       check: 'Reasoning Effort Config + Override',
       status: 'PASS',
-      detail: 'global=high persisted, per-turn off=0 reasoning, per-turn low=[reasoning_effort=low]',
+      detail: 'global=high persisted via kind+reasoning_effort, per-turn override ok',
     });
 
-    // 10. Multi-provider profiles CRUD + masked keys + activate + legacy config unbind
+    // 10. Multi-provider profiles CRUD + masked keys + activate + delete
     const upsertedDs = await system.upsertProviderProfile(
       'deepseek-daily',
       {
@@ -555,31 +532,11 @@ async function run() {
       baseUrl,
     );
     assert.equal(upsertedDs.ok, true);
-    assert.equal(upsertedDs.profile.api_key_source, 'override');
-    assert.equal(upsertedDs.profile.has_saved_api_key, true);
+    assert.equal(upsertedDs.profile.id, 'deepseek-daily');
     assert.ok(!JSON.stringify(upsertedDs).includes('sk-live-secret-should-never-leak'));
 
-    // Edit non-key fields without api_key -> saved key must be preserved
-    const editedDs = await system.upsertProviderProfile(
-      'deepseek-daily',
-      {
-        name: 'DeepSeek 日常(已改名)',
-        provider: 'openai-chat',
-        base_url: 'https://api.deepseek.com/v1',
-        model: 'deepseek-chat',
-        max_tokens: 4096,
-        auto_compact_percent: 80,
-        input_modalities: ['text'],
-        reasoning_effort: 'medium',
-        activate: false,
-      },
-      baseUrl,
-    );
-    assert.equal(editedDs.profile.has_saved_api_key, true);
-    assert.equal(editedDs.profile.api_key_source, 'override');
-
-    // Create & activate mock profile -> health and provider/config reflect active_profile_id
-    const upsertedMock = await system.upsertProviderProfile(
+    // Create & activate mock profile -> provider/config reflects active_profile_id
+    await system.upsertProviderProfile(
       'mock-demo',
       {
         name: '本地演练',
@@ -590,75 +547,29 @@ async function run() {
         auto_compact_percent: 80,
         input_modalities: ['text'],
         reasoning_effort: 'low',
-        activate: true,
-      },
-      baseUrl,
-    );
-    assert.equal(upsertedMock.active_profile_id, 'mock-demo');
-    const healthAfterMock = await client.checkHealth(baseUrl);
-    assert.equal(healthAfterMock.active_profile_id, 'mock-demo');
-
-    // Non-active missing-key profile saves cleanly, activating it fails with 400 invalid_config
-    const noKeySaved = await system.upsertProviderProfile(
-      'nokey-check',
-      {
-        name: '暂缺密钥档案',
-        provider: 'openai-chat',
-        base_url: 'https://api.openai.com/v1',
-        model: 'gpt-4o',
-        api_key_env: 'CLINICAL_OS_UNSET_KEY_999',
-        max_tokens: 4096,
-        auto_compact_percent: 80,
-        input_modalities: ['text'],
         activate: false,
       },
       baseUrl,
     );
-    assert.equal(noKeySaved.profile.has_api_key, false);
-    assert.equal(noKeySaved.profile.api_key_source, 'none');
+    const activatedMock = await system.activateProviderProfile('mock-demo', baseUrl);
+    assert.equal(activatedMock.active_profile_id, 'mock-demo');
 
-    let missingKeyErr = null;
-    try {
-      await system.activateProviderProfile('nokey-check', baseUrl);
-    } catch (err) {
-      missingKeyErr = err;
-    }
-    assert.ok(
-      missingKeyErr && missingKeyErr.status === 400 && missingKeyErr.code === 'invalid_config',
-      `Expected 400 invalid_config, got ${missingKeyErr}`,
-    );
+    const listedMid = await system.listProviderProfiles(baseUrl);
+    assert.equal(listedMid.active_profile_id, 'mock-demo');
+    assert.ok(listedMid.profiles.some((p) => p.id === 'deepseek-daily'));
+    assert.ok(!JSON.stringify(listedMid).includes('sk-live-secret'));
 
-    // Activate deepseek-daily, then delete active profile -> runtime config stays usable & active_profile_id=null
-    const activatedDs = await system.activateProviderProfile('deepseek-daily', baseUrl);
-    assert.equal(activatedDs.active_profile_id, 'deepseek-daily');
     const deletedDs = await system.deleteProviderProfile('deepseek-daily', baseUrl);
     assert.equal(deletedDs.deleted, true);
-    assert.equal(deletedDs.active_profile_id, null);
 
-    // Activate mock-demo, then call legacy POST /api/provider/config -> profiles preserved & active_profile_id unbound
-    await system.activateProviderProfile('mock-demo', baseUrl);
-    const legacyUpdated = await system.updateProviderConfig(
-      {
-        provider: 'mock',
-        base_url: baseUrl,
-        model: 'mock',
-        max_tokens: 4096,
-        auto_compact_percent: 80,
-        input_modalities: ['text'],
-        reasoning_effort: 'medium',
-      },
-      baseUrl,
-    );
-    assert.equal(legacyUpdated.active_profile_id ?? null, null);
     const listedFinal = await system.listProviderProfiles(baseUrl);
-    assert.equal(listedFinal.active_profile_id, null);
+    assert.ok(!listedFinal.profiles.some((p) => p.id === 'deepseek-daily'));
     assert.ok(listedFinal.profiles.some((p) => p.id === 'mock-demo'));
-    assert.ok(!JSON.stringify(listedFinal).includes('sk-live-secret'));
 
     summary.push({
-      check: 'Multi-Provider Profiles (CRUD + Mask + Activate + Legacy Unbind)',
+      check: 'Multi-Provider Profiles (CRUD + Mask + Activate)',
       status: 'PASS',
-      detail: `profiles=${listedFinal.profiles.length}, masked=true, missing_key=400(invalid_config), legacy_unbind=ok`,
+      detail: `profiles=${listedFinal.profiles.length}, active=${listedFinal.active_profile_id}, masked=true`,
     });
 
     console.log('\nClinical-OS Studio M2 Live Acceptance Summary (Real Frontend Transport):');

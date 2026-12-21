@@ -13,6 +13,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 function makeMockHealth() {
   return {
     ok: true,
+    abi_version: '0.1.0',
     provider: 'mock',
     model: 'mock-clinical-v1',
     base_url: 'http://127.0.0.1:3000',
@@ -41,7 +42,7 @@ function makeMockProviderConfig() {
 }
 
 const SAMPLE_CASE = {
-  case_id: 'case-zhang',
+  ledger_id: 'case-zhang',
   name: '张某某',
   main_head: 'oid-main-1',
   branches: [
@@ -73,15 +74,15 @@ describe('S8 Composer @ and / completion', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [SAMPLE_CASE] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [SAMPLE_CASE] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
-      if (url.endsWith('/api/cases/case-zhang')) {
+      if (url.endsWith('/api/ledgers/case-zhang')) {
         return jsonResponse({
           ok: true,
-          case: { ...SAMPLE_CASE, main_files: [], main_history: [] },
+          ledger: { ...SAMPLE_CASE, main_files: [], main_history: [] },
         });
       }
-      if (url.includes('/api/sessions?case_id=case-zhang')) {
+      if (url.includes('/api/sessions?ledger_id=case-zhang')) {
         return jsonResponse({ ok: true, sessions: [] });
       }
       if (url.endsWith('/api/sources')) {
@@ -128,7 +129,7 @@ describe('S8 Composer @ and / completion', () => {
       }
       if (
         url.endsWith(
-          '/api/cases/case-zhang/branches/work%2Fdraft-20261218-183000-a1b2/files',
+          '/api/ledgers/case-zhang/branches/work%2Fdraft-20261218-183000-a1b2/files',
         )
       ) {
         return jsonResponse({
@@ -193,7 +194,7 @@ describe('S8 Composer @ and / completion', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       if (url.endsWith('/api/sources')) {
         return jsonResponse({ ok: true, configured: true, files: manyFiles });
@@ -250,7 +251,7 @@ describe('S8 Composer @ and / completion', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       if (url.endsWith('/api/sources')) {
         return jsonResponse({ ok: true, configured: false, files: [] });

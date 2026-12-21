@@ -320,7 +320,7 @@ describe('yellow-light ack tuple binding & automatic invalidation', () => {
       threadKey,
       receiptId: 'rec-1',
       subject: 'Follow-up note',
-      clinicalKind: 'visit',
+      clinicalKind: 'entry',
       occurredAt: '2026-12-18T10:15:00Z',
       mergeCommitOid: 'merge-oid-1',
       reportSha256: 'rs-5',
@@ -576,7 +576,7 @@ describe('protocol alignment: usage, compaction, migration, pure proposal & tran
             id: 'p-1',
             name: 'case_write',
             arguments: JSON.stringify({
-              proposal: { kind: 'visit', occurred_at: '2026-12-18T10:00:00Z', summary: 'pure' },
+              proposal: { kind: 'entry', occurred_at: '2026-12-18T10:00:00Z', summary: 'pure' },
             }),
           },
           { id: 'bad-1', name: '', arguments: '{}' },
@@ -592,7 +592,7 @@ describe('protocol alignment: usage, compaction, migration, pure proposal & tran
         call_id: 'p-1',
         name: 'case_write',
         is_error: false,
-        output: JSON.stringify({ head_oid: 'bh-0', files_written: [], proposal: { kind: 'visit' } }),
+        output: JSON.stringify({ head_oid: 'bh-0', files_written: [], proposal: { kind: 'entry' } }),
       },
     });
     const assistant = state.threads[threadKey]?.messages[1];
@@ -674,12 +674,12 @@ describe('protocol alignment: usage, compaction, migration, pure proposal & tran
         {
           type: 'session_meta',
           session_id: 'sess-r1',
-          case_id: 'case-1',
+          ledger_id: 'case-1',
           created_at: '2026-12-18T09:00:00Z',
           model: 'mock',
         },
         {
-          type: 'user_msg',
+          type: 'user_message',
           content: '看看这张化验单',
           timestamp: '2026-12-18T09:01:00Z',
           attachments: [
@@ -720,7 +720,7 @@ describe('protocol alignment: usage, compaction, migration, pure proposal & tran
           type: 'merge_event',
           branch: 'work/b1',
           subject: '6月随访',
-          kind: 'visit',
+          kind: 'entry',
           occurred_at: '2026-12-18T09:00:00Z',
           confirmed_by: 'dr.wang',
           confirmed_at: '2026-12-18T09:05:00Z',

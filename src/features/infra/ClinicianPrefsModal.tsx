@@ -1,8 +1,8 @@
 import { AlertTriangle, Check, FileText } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  getClinicianInstructions,
-  updateClinicianInstructions,
+  getOperatorInstructions,
+  updateOperatorInstructions,
 } from '../../transport/system';
 import type { ClinicianInstructionsView } from '../../transport/types';
 import { InfraModal } from './InfraModal';
@@ -47,9 +47,9 @@ export function ClinicianPrefsPanel({
     setSaveMessage(null);
     setRequiresNewSession(false);
     try {
-      const res = await getClinicianInstructions(
+      const res = await getOperatorInstructions(
         {
-          caseId: caseId ?? undefined,
+          ledgerId: caseId ?? undefined,
           branch: branch ?? undefined,
           sessionId: sessionId ?? undefined,
         },
@@ -77,7 +77,7 @@ export function ClinicianPrefsPanel({
     setSaveMessage(null);
     setRequiresNewSession(false);
     try {
-      const res = await updateClinicianInstructions(draft, baseUrl);
+      const res = await updateOperatorInstructions(draft, baseUrl);
       setRequiresNewSession(res.requires_new_session);
       setSaveMessage(
         res.requires_new_session

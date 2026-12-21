@@ -30,6 +30,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 function makeMockHealth(overrides: Record<string, unknown> = {}) {
   return {
     ok: true,
+    abi_version: '0.1.0',
     provider: 'mock',
     model: 'mock-clinical-v1',
     base_url: 'http://127.0.0.1:3000',
@@ -61,7 +62,7 @@ function makeMockProviderConfig(overrides: Record<string, unknown> = {}) {
 
 const SAMPLE_CASES = [
   {
-    case_id: 'case-zhang',
+    ledger_id: 'case-zhang',
     name: '张某某',
     main_head: 'oid-main-1',
     branches: [
@@ -85,7 +86,7 @@ const SAMPLE_CASES = [
     },
   },
   {
-    case_id: 'case-li',
+    ledger_id: 'case-li',
     name: '李某某',
     main_head: 'oid-main-2',
     branches: [
@@ -143,7 +144,7 @@ describe('S3 AppShell & ConnectionCard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
 
-    expect(await screen.findByText('后端接口版本不兼容')).toBeInTheDocument();
+    expect(await screen.findByText(/核心版本不兼容/)).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -156,13 +157,13 @@ describe('S3 AppShell & ConnectionCard', () => {
       if (url.endsWith('/api/provider/config')) {
         return jsonResponse(makeMockProviderConfig());
       }
-      if (url.endsWith('/api/cases')) {
-        return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers')) {
+        return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
       }
-      if (url.endsWith('/api/cases/case-zhang')) {
+      if (url.endsWith('/api/ledgers/case-zhang')) {
         return jsonResponse({
           ok: true,
-          case: {
+          ledger: {
             ...SAMPLE_CASES[0],
             main_files: [{ blob_oid: 'b1', path: 'admission.md' }],
             main_history: [],
@@ -172,7 +173,7 @@ describe('S3 AppShell & ConnectionCard', () => {
       if (url.endsWith('/api/sessions')) {
         return jsonResponse({ ok: true, sessions: ['scratch-1'] });
       }
-      if (url.includes('/api/sessions?case_id=case-zhang')) {
+      if (url.includes('/api/sessions?ledger_id=case-zhang')) {
         return jsonResponse({ ok: true, sessions: ['case-sess-1'] });
       }
       return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
@@ -241,9 +242,9 @@ describe('S3 AppShell & ConnectionCard', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [alertedCase] });
-      if (url.endsWith('/api/cases/case-zhang')) {
-        return jsonResponse({ ok: true, case: { ...alertedCase, main_files: [], main_history: [] } });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [alertedCase] });
+      if (url.endsWith('/api/ledgers/case-zhang')) {
+        return jsonResponse({ ok: true, ledger: { ...alertedCase, main_files: [], main_history: [] } });
       }
       if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       return jsonResponse({ ok: false }, 404);
@@ -274,23 +275,23 @@ describe('S3 AppShell & ConnectionCard', () => {
       const method = init?.method ?? 'GET';
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
-      if (url.endsWith('/api/cases/case-zhang/branches') && method === 'POST') {
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers/case-zhang/branches') && method === 'POST') {
         createCalled = true;
         const body = JSON.parse(String(init?.body)) as { name: string };
         const created = { name: body.name, full_ref: `refs/heads/${body.name}`, head_oid: 'oid-new-draft' };
         currentBranches = [...currentBranches, created];
         return jsonResponse({ ok: true, branch: created }, 201);
       }
-      if (url.includes('/api/cases/case-zhang/branches/') && method === 'DELETE') {
+      if (url.includes('/api/ledgers/case-zhang/branches/') && method === 'DELETE') {
         deleteCalled = true;
         currentBranches = currentBranches.filter((b) => b.name !== 'work/draft-20261218-183000-a1b2');
-        return jsonResponse({ ok: true, case_id: 'case-zhang', branch: 'work/draft-20261218-183000-a1b2', deleted: true });
+        return jsonResponse({ ok: true, ledger_id: 'case-zhang', branch: 'work/draft-20261218-183000-a1b2', deleted: true });
       }
-      if (url.endsWith('/api/cases/case-zhang')) {
+      if (url.endsWith('/api/ledgers/case-zhang')) {
         return jsonResponse({
           ok: true,
-          case: { ...SAMPLE_CASES[0], branches: currentBranches, main_files: [], main_history: [] },
+          ledger: { ...SAMPLE_CASES[0], branches: currentBranches, main_files: [], main_history: [] },
         });
       }
       if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
@@ -342,13 +343,13 @@ describe('S3 AppShell & ConnectionCard', () => {
           }),
         );
       }
-      if (url.endsWith('/api/cases')) {
-        return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers')) {
+        return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
       }
-      if (url.endsWith('/api/cases/case-zhang')) {
+      if (url.endsWith('/api/ledgers/case-zhang')) {
         return jsonResponse({
           ok: true,
-          case: {
+          ledger: {
             ...SAMPLE_CASES[0],
             main_files: [],
             main_history: [],
@@ -390,8 +391,8 @@ describe('S3 AppShell & ConnectionCard', () => {
       if (url.endsWith('/api/provider/config')) {
         return jsonResponse(makeMockProviderConfig());
       }
-      if (url.endsWith('/api/cases')) {
-        return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers')) {
+        return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
       }
       if (url.endsWith('/api/sessions')) {
         return jsonResponse({ ok: true, sessions: ['scratch-alpha'] });
@@ -407,30 +408,30 @@ describe('S3 AppShell & ConnectionCard', () => {
           parse_errors: 0,
         });
       }
-      if (url.endsWith('/api/cases/case-zhang')) {
+      if (url.endsWith('/api/ledgers/case-zhang')) {
         return jsonResponse({
           ok: true,
-          case: {
+          ledger: {
             ...SAMPLE_CASES[0],
             main_files: [],
             main_history: [],
           },
         });
       }
-      if (url.endsWith('/api/sessions?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2')) {
+      if (url.endsWith('/api/sessions?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2')) {
         return jsonResponse({ ok: true, sessions: ['zhang-draft-s1'] });
       }
-      if (url.endsWith('/api/cases/case-li')) {
+      if (url.endsWith('/api/ledgers/case-li')) {
         return jsonResponse({
           ok: true,
-          case: {
+          ledger: {
             ...SAMPLE_CASES[1],
             main_files: [],
             main_history: [],
           },
         });
       }
-      if (url.endsWith('/api/sessions?case_id=case-li')) {
+      if (url.endsWith('/api/sessions?ledger_id=case-li')) {
         return jsonResponse({ ok: true, sessions: ['li-main-s1'] });
       }
       return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
@@ -453,10 +454,10 @@ describe('S3 AppShell & ConnectionCard', () => {
 
     expect(
       requestedUrls.some((u) =>
-        u.endsWith('/api/sessions?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2'),
+        u.endsWith('/api/sessions?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2'),
       ),
     ).toBe(true);
-    expect(requestedUrls.some((u) => u.endsWith('/api/sessions?case_id=case-li'))).toBe(true);
+    expect(requestedUrls.some((u) => u.endsWith('/api/sessions?ledger_id=case-li'))).toBe(true);
 
     for (const [key] of setItemSpy.mock.calls) {
       expect([BASE_URL_STORAGE_KEY, DRAWER_WIDTH_STORAGE_KEY]).toContain(key);
@@ -520,17 +521,17 @@ describe('S3 AppShell & ConnectionCard', () => {
             ],
           });
         }
-        if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
-        if (url.endsWith('/api/cases/case-zhang')) {
+        if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
+        if (url.endsWith('/api/ledgers/case-zhang')) {
           return jsonResponse({
             ok: true,
-            case: { ...SAMPLE_CASES[0], main_files: [], main_history: [] },
+            ledger: { ...SAMPLE_CASES[0], main_files: [], main_history: [] },
           });
         }
-        if (url.endsWith('/api/cases/case-zhang/timeline')) {
+        if (url.endsWith('/api/ledgers/case-zhang/timeline')) {
           return jsonResponse({
             ok: true,
-            case_id: 'case-zhang',
+            ledger_id: 'case-zhang',
             entries: [],
           });
         }
@@ -652,7 +653,7 @@ describe('S3 AppShell & ConnectionCard', () => {
           }),
         );
       }
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       return jsonResponse({ ok: false }, 404);
     });
@@ -688,7 +689,7 @@ describe('S3 AppShell & ConnectionCard', () => {
       requestedUrls.push(url);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth({ base_url: managedUrl }));
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig({ base_url: managedUrl }));
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
       if (url.includes('/api/sources/mounts')) {
         return jsonResponse({
           ok: true,
@@ -758,7 +759,7 @@ describe('S3 AppShell & ConnectionCard', () => {
         return jsonResponse(makeMockHealth({ base_url: restartedUrl }));
       }
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig({ base_url: restartedUrl }));
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       return jsonResponse({ ok: false }, 404);
     });
@@ -782,33 +783,33 @@ describe('S3 AppShell & ConnectionCard', () => {
       raw_message: '首诊记录',
       subject: '首诊入院记录',
       effective: true,
-      trailers: { occurred_at: '2026-12-01', clinical_kind: 'visit' },
+      trailers: { occurred_at: '2026-12-01', clinical_kind: 'entry' },
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
-      if (url.endsWith('/api/cases/case-zhang')) {
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers/case-zhang')) {
         return jsonResponse({
           ok: true,
-          case: {
+          ledger: {
             ...SAMPLE_CASES[0],
             main_files: [{ blob_oid: 'b1', path: 'visit.md' }],
             main_history: [historyEntry],
           },
         });
       }
-      if (url.endsWith('/api/cases/case-zhang/timeline')) {
+      if (url.endsWith('/api/ledgers/case-zhang/timeline')) {
         return jsonResponse({
           ok: true,
-          case_id: 'case-zhang',
+          ledger_id: 'case-zhang',
           entries: [
             {
               commit_oid: targetOid,
               occurred_at: '2026-12-01',
-              kind: 'visit',
+              kind: 'entry',
               subject: '首诊入院记录',
               effective: true,
               corrects_commit: null,
@@ -854,7 +855,7 @@ describe('S3 AppShell & ConnectionCard', () => {
             report_sha256: 'rep-sha-corr',
           },
           proposal_draft: {
-            kind: 'visit',
+            kind: 'entry',
             occurred_at: '2026-12-18T10:15:00Z',
             summary: '冲正说明',
           },
@@ -906,7 +907,7 @@ describe('S3 AppShell & ConnectionCard', () => {
       const method = (init?.method ?? 'GET').toUpperCase();
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/workspace/status')) {
         return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });
       }
@@ -981,7 +982,7 @@ describe('S3 AppShell & ConnectionCard', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/workspace/status')) {
         return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });
       }
@@ -995,7 +996,7 @@ describe('S3 AppShell & ConnectionCard', () => {
           session_id: 'sess-auto-1',
           records: [
             {
-              type: 'user_msg',
+              type: 'user_message',
               content: '患者反复胸闷三天伴轻度气促',
               timestamp: '2026-12-19T02:00:00Z',
             },
@@ -1018,25 +1019,25 @@ describe('S3 AppShell & ConnectionCard', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
       if (url.endsWith('/api/workspace/status')) {
         return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });
       }
       if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, files: [] });
-      if (url.endsWith('/api/cases/case-zhang')) {
+      if (url.endsWith('/api/ledgers/case-zhang')) {
         return jsonResponse({
           ok: true,
-          case: {
+          ledger: {
             ...SAMPLE_CASES[0],
             main_files: [],
             main_history: [],
           },
         });
       }
-      if (url.includes('/api/sessions?case_id=case-zhang')) {
+      if (url.includes('/api/sessions?ledger_id=case-zhang')) {
         return jsonResponse({ ok: true, sessions: ['zhang-draft-s1'] });
       }
-      if (url.endsWith('/api/sessions/zhang-draft-s1?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2')) {
+      if (url.endsWith('/api/sessions/zhang-draft-s1?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2')) {
         return jsonResponse({ ok: true, session_id: 'zhang-draft-s1', records: [], parse_errors: 0 });
       }
       if (url.endsWith('/api/sessions')) {
@@ -1100,7 +1101,7 @@ describe('S3 AppShell & ConnectionCard', () => {
       if (url.endsWith('/api/provider/config')) {
         return jsonResponse(makeMockProviderConfig({ base_url: installedUrl }));
       }
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       return jsonResponse({ ok: false }, 404);
     });
@@ -1144,7 +1145,7 @@ describe('S3 AppShell & ConnectionCard', () => {
       if (url.endsWith('/api/provider/config')) {
         return jsonResponse(makeMockProviderConfig({ base_url: managedUrl }));
       }
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
       if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       return jsonResponse({ ok: false }, 404);
     });

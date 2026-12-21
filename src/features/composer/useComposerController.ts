@@ -7,7 +7,7 @@ import {
   type PendingAttachment,
   type ThreadKey,
 } from '../../state/types';
-import { listBranches } from '../../transport/cases';
+import { listBranches } from '../../transport/ledgers';
 import { streamChat, resetSession } from '../../transport/chat';
 import { ApiError } from '../../transport/client';
 import { compactSession } from '../../transport/sessions';
@@ -96,11 +96,11 @@ export function useComposerController({
   );
 
   const getApiScope = useCallback(() => {
-    if (!activeCaseId) return { case_id: undefined, branch: undefined };
+    if (!activeCaseId) return { ledger_id: undefined, branch: undefined };
     if (!activeBranch || activeBranch === 'main') {
-      return { case_id: activeCaseId, branch: undefined };
+      return { ledger_id: activeCaseId, branch: undefined };
     }
-    return { case_id: activeCaseId, branch: activeBranch };
+    return { ledger_id: activeCaseId, branch: activeBranch };
   }, [activeBranch, activeCaseId]);
 
   const handleCompact = useCallback(
@@ -116,7 +116,7 @@ export function useComposerController({
       try {
         const res = await compactSession(
           {
-            case_id: scope.case_id,
+            ledger_id: scope.ledger_id,
             branch: scope.branch,
             session_id: activeThread.sessionId ?? undefined,
             instruction: trimmedInstruction,
@@ -155,7 +155,7 @@ export function useComposerController({
     try {
       await resetSession(
         {
-          case_id: scope.case_id,
+          ledger_id: scope.ledger_id,
           branch: scope.branch,
           session_id: activeThread.sessionId ?? undefined,
         },
@@ -289,7 +289,7 @@ export function useComposerController({
       await streamChat(
         {
           message: messageText,
-          case_id: targetCaseId,
+          ledger_id: targetCaseId,
           branch: targetBranch,
           session_id: targetSessionId,
           attachments: attachmentsPayload,

@@ -338,10 +338,10 @@ function upsertToolStep(
 }
 
 function normalizeClinicalKind(value: unknown): ClinicalKind {
-  if (value === 'estimate-change' || value === 'correction' || value === 'visit') {
+  if (value === 'estimate-change' || value === 'correction' || value === 'entry') {
     return value;
   }
-  return 'visit';
+  return 'entry';
 }
 
 function updateAssistantMessage(
@@ -954,7 +954,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       let lastAssistantIdx = -1;
 
       action.records.forEach((rec, idx) => {
-        if (rec.type === 'user_msg' && typeof rec.content === 'string') {
+        if ((rec.type === 'user_message' || rec.type === 'user_msg') && typeof rec.content === 'string') {
           const attachments: ChatAttachmentRef[] | undefined = Array.isArray(rec.attachments)
             ? rec.attachments
                 .filter(

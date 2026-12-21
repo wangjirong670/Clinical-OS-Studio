@@ -4,6 +4,20 @@ All notable changes to **Clinical-OS Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed (Clinical-OS v1.0.0 / LuoYin Kernel ABI Cutover)
+- **Minimum Compatible Core Raised to `Clinical-OS >= v1.0.0`** (built on the pure-Rust `LuoYin` kernel ABI):
+  - Switched all ledger/case endpoints from `/api/cases/*` to `/api/ledgers/*` (`ledger_id`), operator instructions from `/api/clinician` to `/api/operator`, and session header parsing from `x-clinical-session-id` to `x-luoyin-session-id`.
+  - Updated `/api/health` contract check to require `abi_version` and surface a clear upgrade prompt (plus one-click `v1.0.0` download in desktop mode) when connected to legacy `v0.6/v0.7` cores or backends returning `404` on `/api/ledgers`.
+  - Updated Tauri desktop core downloader (`src-tauri/src/backend.rs` & `src/desktop/bridge.ts`) to pin `Clinical-OS v1.0.0` release archives while preserving the zero-bundling `AGPL-3.0-only` consent flow, and matched lowercase `clinical-os listening on` stdout port discovery.
+  - Updated `Posting-Kind` enum from `visit` to `entry | estimate-change | correction`, added optional `X-Clinical-Encounter` tuple trailer (`outpatient | follow-up | inpatient | emergency | consultation`), enforced required objective `body` for `correction` records, and handled Slot 2 `HTTP 403 policy_denied`.
+  - Adapted `/api/doctor` (`ledgers` section + `distro_version` / `kernel_abi_version`), `/api/provider/config`, `/api/sources`, `/api/sources/mounts`, `/api/mcp/reload`, and `user_message` transcript records to live `v1.0.0` payloads.
+
+### Added
+- **Dual-Axis Timeline & `refs/notes/verify` Viewer**: Added event-axis (`Occurred-At`) vs posting-axis (`Confirmed-At`) toggle in `TimelineLedgerPanel`, on-demand `GET /api/ledgers/{ledger_id}/notes/{commit_oid}` verification report loading, and `kind: "custom"` (`clinical_dose_unit`) check rendering.
+- **New Transport Primitives**: Added `getBranchDiff`, `saveBranchProposal`, and `getVerifyNote` in `src/transport/ledgers.ts`.
+
 ## [0.1.0] - 2026-12-19
 
 > **First Public Desktop & Web Release**: Standalone `Apache-2.0` pure-protocol workbench for [`Clinical-OS Core >= v0.7.0`](https://github.com/wangjirong670/Clinical-OS/releases/tag/v0.7.0) with zero core bundling, first-run `AGPL-3.0-only` consent download + SHA-256 verification, and 3-OS Tauri 2 desktop installers.

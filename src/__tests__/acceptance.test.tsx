@@ -89,7 +89,7 @@ function makePreview(report: VerifyReport, branchHead = 'bh-1'): PreviewResponse
     },
     report,
     proposal_draft: {
-      kind: 'visit',
+      kind: 'entry',
       occurred_at: '2026-12-18T10:30:00Z',
       summary: '门诊复查记录',
     },
@@ -185,7 +185,7 @@ function makeBaseHealthAndProviderFetch(overrides?: {
   caseSummary?: Record<string, unknown>;
 }) {
   const defaultCase = {
-    case_id: 'case-1',
+    ledger_id: 'case-1',
     name: '张某某',
     main_head: 'mh-1',
     branches: [{ name: 'main', full_ref: 'refs/heads/main', head_oid: 'mh-1', is_main: true }],
@@ -203,6 +203,7 @@ function makeBaseHealthAndProviderFetch(overrides?: {
     if (url.endsWith('/api/health')) {
       return jsonResponse({
         ok: true,
+        abi_version: '0.1.0',
         provider: 'mock',
         model: 'mock',
         base_url: 'http://127.0.0.1:3000',
@@ -226,13 +227,13 @@ function makeBaseHealthAndProviderFetch(overrides?: {
         model_profiles: [],
       });
     }
-    if (url.endsWith('/api/cases')) {
-      return jsonResponse({ ok: true, cases: [defaultCase] });
+    if (url.endsWith('/api/ledgers')) {
+      return jsonResponse({ ok: true, ledgers: [defaultCase] });
     }
-    if (url.endsWith('/api/cases/case-1')) {
+    if (url.endsWith('/api/ledgers/case-1')) {
       return jsonResponse({
         ok: true,
-        case: {
+        ledger: {
           ...defaultCase,
           main_files: [{ blob_oid: 'b1', path: 'note.md' }],
           main_history: [],
@@ -317,7 +318,7 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
     let merged = false;
 
     const caseWithDraft = {
-      case_id: 'case-1',
+      ledger_id: 'case-1',
       name: '张某某',
       main_head: 'mh-1',
       branches: [
@@ -333,7 +334,7 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
     };
 
     const caseConverged = {
-      case_id: 'case-1',
+      ledger_id: 'case-1',
       name: '张某某',
       main_head: 'merge-oid-100',
       branches: [{ name: 'main', full_ref: 'refs/heads/main', head_oid: 'merge-oid-100', is_main: true }],
@@ -350,6 +351,7 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
       if (url.endsWith('/api/health')) {
         return jsonResponse({
           ok: true,
+          abi_version: '0.1.0',
           provider: 'mock',
           model: 'mock',
           base_url: 'http://127.0.0.1:3000',
@@ -373,13 +375,13 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
           model_profiles: [],
         });
       }
-      if (url.endsWith('/api/cases')) {
-        return jsonResponse({ ok: true, cases: [merged ? caseConverged : caseWithDraft] });
+      if (url.endsWith('/api/ledgers')) {
+        return jsonResponse({ ok: true, ledgers: [merged ? caseConverged : caseWithDraft] });
       }
-      if (url.endsWith('/api/cases/case-1')) {
+      if (url.endsWith('/api/ledgers/case-1')) {
         return jsonResponse({
           ok: true,
-          case: {
+          ledger: {
             ...(merged ? caseConverged : caseWithDraft),
             main_files: [{ blob_oid: 'b1', path: 'note.md' }],
             main_history: [],
@@ -463,6 +465,7 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
         }
         return jsonResponse({
           ok: true,
+          abi_version: '0.1.0',
           provider: 'mock',
           model: 'mock',
           base_url: 'http://127.0.0.1:3000',
@@ -486,7 +489,7 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
           model_profiles: [],
         });
       }
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.includes('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       return jsonResponse({ ok: false }, 404);
     });
@@ -503,7 +506,7 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
     const reconnectSubmit = await screen.findByRole('button', { name: '重新连接' });
     fireEvent.click(reconnectSubmit);
 
-    expect(await screen.findByText('后端接口版本不兼容')).toBeInTheDocument();
+    expect(await screen.findByText(/核心版本不兼容/)).toBeInTheDocument();
 
     // Retry when backend is completely offline -> ConnectionCard offline view
     phase = 'offline';
@@ -717,12 +720,12 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
       {
         type: 'session_meta',
         session_id: 'sess-6',
-        case_id: 'c1',
+        ledger_id: 'c1',
         created_at: '2026-12-18T09:00:00Z',
         model: 'mock',
       },
       {
-        type: 'user_msg',
+        type: 'user_message',
         content: '请查看这张化验单',
         timestamp: '2026-12-18T09:01:00Z',
         attachments: [{ id: 'att-1', filename: 'lab.png', kind: 'image' }],
@@ -755,7 +758,7 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
         type: 'merge_event',
         branch: 'work/draft-1',
         subject: '门诊复查',
-        kind: 'visit',
+        kind: 'entry',
         occurred_at: '2026-12-18T09:04:00Z',
         confirmed_by: 'dr-wang',
         confirmed_at: '2026-12-18T09:05:00Z',
@@ -1213,11 +1216,11 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
   it('keeps corrected records struck through without delete actions and keeps main read-only in TimelineLedgerPanel', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      if (url.endsWith('/api/cases/c1/timeline')) {
+      if (url.endsWith('/api/ledgers/c1/timeline')) {
         return jsonResponse({
           ok: true,
-          case_id: 'c1',
-          entries: [
+          ledger_id: 'c1',
+          event_timeline: [
             {
               commit_oid: 'commit-corr-2',
               subject: '冲正初诊时间',
@@ -1230,13 +1233,14 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
             {
               commit_oid: 'commit-orig-1',
               subject: '原始初诊记录',
-              kind: 'visit',
+              kind: 'entry',
               occurred_at: '2026-12-18T09:00:00Z',
               effective: false,
               corrected_by: ['commit-corr-2'],
               corrects_commit: null,
             },
           ],
+          posting_timeline: [],
         });
       }
       if (url.includes('/branches/main/files')) {
@@ -1341,16 +1345,17 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
   it('warns against patient facts and shows new-session effective notice after saving ClinicianPrefsModal', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.includes('/api/clinician') && (!init?.method || init.method === 'GET')) {
+      if (url.includes('/api/operator') && (!init?.method || init.method === 'GET')) {
         return jsonResponse({
+          ok: true,
+          enabled: true,
           path: '/tmp/CLINICIAN.md',
           exists: true,
           content: '- 分点简洁书写',
-          clinician_instructions_loaded: true,
-          clinician_instructions_snapshot_taken: true,
+          snapshot_taken: true,
         });
       }
-      if (url.includes('/api/clinician') && init?.method === 'PUT') {
+      if (url.includes('/api/operator') && init?.method === 'PUT') {
         return jsonResponse({
           ok: true,
           path: '/tmp/CLINICIAN.md',
@@ -1458,13 +1463,14 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
   it('renders ClinicianPrefsModal privacy notice without red-light error banner styling', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes('/api/clinician')) {
+      if (url.includes('/api/operator')) {
         return jsonResponse({
+          ok: true,
+          enabled: true,
           path: '/tmp/CLINICIAN.md',
           exists: true,
           content: '- 简洁表达',
-          clinician_instructions_loaded: true,
-          clinician_instructions_snapshot_taken: true,
+          snapshot_taken: true,
         });
       }
       return jsonResponse({ ok: false }, 404);

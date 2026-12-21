@@ -29,6 +29,7 @@ function sseResponse(events: unknown[]): Response {
 function makeMockHealth() {
   return {
     ok: true,
+    abi_version: '0.1.0',
     provider: 'mock',
     model: 'mock-clinical-v1',
     base_url: 'http://127.0.0.1:3000',
@@ -73,7 +74,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
 
       if (url.endsWith('/api/attachments?filename=xray.png') && init?.method === 'POST') {
@@ -128,7 +129,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
 
     expect(sentChatBody).toEqual({
       message: '请结合胸片查看',
-      case_id: undefined,
+      ledger_id: undefined,
       branch: undefined,
       session_id: undefined,
       attachments: [{ id: 'sha-xray.png', filename: 'xray.png' }],
@@ -153,7 +154,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
 
       if (url.includes('/api/attachments?filename=') && init?.method === 'POST') {
@@ -211,7 +212,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
 
       if (url.endsWith('/api/attachments/folders') && init?.method === 'POST') {
@@ -277,7 +278,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
 
       if (url.endsWith('/api/attachments?filename=lab.pdf') && init?.method === 'POST') {
@@ -341,7 +342,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
       if (url.endsWith('/api/provider/config')) {
         return jsonResponse({ ...makeMockProviderConfig(), input_modalities: ['text'] });
       }
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       if (url.endsWith('/api/attachments?filename=ecg.png') && init?.method === 'POST') {
         return jsonResponse({
@@ -396,7 +397,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       if (url.includes('/api/attachments?filename=') && init?.method === 'POST') {
         uploadedUrls.push(url);

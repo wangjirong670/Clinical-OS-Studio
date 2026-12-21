@@ -72,7 +72,7 @@ function makePreview(overrides: {
     },
     report,
     proposal_draft: {
-      kind: overrides.kind ?? 'visit',
+      kind: overrides.kind ?? 'entry',
       occurred_at: '2026-12-18T10:15:00Z',
       summary: overrides.summary ?? '术后 6 个月门诊复查记录',
     },
@@ -369,15 +369,18 @@ describe('S7 inline draft editing + ConfirmMergeModal + system_receipt', () => {
     fireEvent.click(openBtn);
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('术后 6 个月门诊复查记录')).toBeInTheDocument();
-    expect(within(dialog).queryByText(/\(visit\)/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/\(entry\)/)).not.toBeInTheDocument();
 
-    // Expand to verify de-jargoned labels and fill optional body
+    // Expand to verify de-jargoned labels, optional encounter trailer, and optional body
     fireEvent.click(within(dialog).getByRole('button', { name: '微调信息' }));
     expect(within(dialog).queryByText(/Clinical-Kind/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/Occurred-At/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/Confirmed-By/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/\(Subject\)/)).not.toBeInTheDocument();
 
+    fireEvent.change(within(dialog).getByLabelText('就诊类型'), {
+      target: { value: 'outpatient' },
+    });
     fireEvent.change(within(dialog).getByLabelText('补充说明'), {
       target: { value: '门诊复查无特殊不适' },
     });
@@ -395,11 +398,12 @@ describe('S7 inline draft editing + ConfirmMergeModal + system_receipt', () => {
     expect(mergeBodySent).toMatchObject({
       expected_branch_head: 'bh-1',
       expected_main_head: 'mh-1',
-      kind: 'visit',
+      kind: 'entry',
       subject: '术后 6 个月门诊复查记录',
       body: '门诊复查无特殊不适',
       occurred_at: '2026-12-18T10:15:00+08:00',
       session_ref: 'sess-p',
+      extra_trailers: [['X-Clinical-Encounter', 'outpatient']],
       delete_branch: true,
     });
 
@@ -459,13 +463,50 @@ describe('S7 inline draft editing + ConfirmMergeModal + system_receipt', () => {
     const select = within(dialog).getByLabelText('被冲正历史记录');
     expect(select).toHaveTextContent('2026-12-01 · 首诊入院记录（mh-12345）');
     fireEvent.change(select, { target: { value: 'mh-1234567890' } });
+    // Slot 2 gate: correction requires non-empty objective body
+    expect(submitBtn).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('冲正依据'), {
+      target: { value: '检验科复核确认原体温录入笔误' },
+    });
     expect(submitBtn).toBeEnabled();
 
     fireEvent.click(submitBtn);
     await waitFor(() => expect(captured.mergeBody).not.toBeNull());
     expect(captured.mergeBody?.kind).toBe('correction');
     expect(captured.mergeBody?.corrects_commit).toBe('mh-1234567890');
+    expect(captured.mergeBody?.body).toBe('检验科复核确认原体温录入笔误');
     unmount();
+
+    // HTTP 403 policy_denied displays backend policy gate error clearly
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).endsWith('/merge')) {
+        return jsonResponse(
+          { ok: false, code: 'policy_denied', error: '策略门禁阻断：就诊类型值非法' },
+          403,
+        );
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+    const policyModal = render(
+      <ConfirmMergeModal
+        open={true}
+        baseUrl="http://127.0.0.1:3000"
+        caseId="c1"
+        branchName="work/b1"
+        sessionId={null}
+        preview={makePreview({ report: passReport, kind: 'entry' })}
+        ackBinding={null}
+        isStreamingOnBranch={false}
+        onAckChange={() => {}}
+        onPatchReport={() => {}}
+        onRefreshPreview={() => {}}
+        onMergeSucceeded={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    fireEvent.click(within(policyModal.container).getByRole('button', { name: '确认·留痕并合入' }));
+    expect(await screen.findByText('策略门禁阻断：就诊类型值非法')).toBeInTheDocument();
+    policyModal.unmount();
 
     // Empty main_history blocks correction submit with clear message
     render(

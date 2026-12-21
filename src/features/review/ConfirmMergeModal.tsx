@@ -2,15 +2,17 @@ import { AlertTriangle, ChevronDown, ChevronUp, Lock, RefreshCw, ShieldAlert, X 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge } from '../../components/Badge';
 import { deriveGateState, extractAckBinding, isAckValid, type AckBinding } from '../../state/gate';
-import { mergeBranch } from '../../transport/cases';
+import { mergeBranch } from '../../transport/ledgers';
 import { ApiError } from '../../transport/client';
 import type {
+  ClinicalEncounterKind,
   ClinicalKind,
   MainHistoryEntry,
   MergeOutcome,
   PreviewResponse,
   VerifyReport,
 } from '../../transport/types';
+import { formatCheckKindLabel } from './VerifyReportPanel';
 
 export interface MergeSuccessPayload {
   subject: string;
@@ -42,33 +44,35 @@ export interface ConfirmMergeModalProps {
   onClose: () => void;
 }
 
+const ENCOUNTER_OPTIONS: Array<{ value: '' | ClinicalEncounterKind; label: string }> = [
+  { value: '', label: '不指定（可选）' },
+  { value: 'outpatient', label: '门诊（outpatient）' },
+  { value: 'follow-up', label: '随访复诊（follow-up）' },
+  { value: 'inpatient', label: '住院（inpatient）' },
+  { value: 'emergency', label: '急诊（emergency）' },
+  { value: 'consultation', label: '会诊（consultation）' },
+];
+
 function normalizeClinicalKind(raw: string | undefined): ClinicalKind {
   if (raw === 'estimate-change' || raw === 'correction') return raw;
-  return 'visit';
+  return 'entry';
 }
 
 function formatKindLabel(kind: ClinicalKind): string {
   switch (kind) {
-    case 'visit':
-      return '病程记录';
+    case 'entry':
+      return '常规诊疗';
     case 'estimate-change':
-      return '评估变更';
+      return '估计变更';
     case 'correction':
       return '红字冲正';
   }
 }
 
-function formatCheckKindLabel(kind: string): string {
-  switch (kind) {
-    case 'verify_quote':
-      return '原文引文校验';
-    case 'calc':
-      return '临床算式校验';
-    case 'date_diff':
-      return '时间窗校验';
-    default:
-      return kind;
-  }
+function formatEncounterLabel(value: '' | ClinicalEncounterKind): string | null {
+  if (!value) return null;
+  const found = ENCOUNTER_OPTIONS.find((item) => item.value === value);
+  return found ? found.label : value;
 }
 
 function formatHistoryOption(entry: MainHistoryEntry): string {
@@ -171,6 +175,7 @@ export function ConfirmMergeModal({
     normalizedInitialCorrection || preview.proposal_draft?.corrects_commit || '';
 
   const [kind, setKind] = useState<ClinicalKind>(initialKind);
+  const [encounter, setEncounter] = useState<'' | ClinicalEncounterKind>('');
   const [occurredAt, setOccurredAt] = useState(initialOccurredAt);
   const [subject, setSubject] = useState(initialSubject);
   const [body, setBody] = useState('');
@@ -224,6 +229,7 @@ export function ConfirmMergeModal({
       prevSyncKeyRef.current = syncKey;
 
       setKind(nextKind);
+      setEncounter('');
       setOccurredAt(nextOccurred);
       setSubject(nextSubject);
       setBody('');
@@ -297,9 +303,15 @@ export function ConfirmMergeModal({
 
   const noHistoryForCorrection = kind === 'correction' && preview.main_history.length === 0;
   const missingCorrectionTarget = kind === 'correction' && !correctsCommit.trim();
+  const missingCorrectionBody = kind === 'correction' && !body.trim();
   const occurredAtInvalid = occurredAt.trim().length > 0 && !isValidOccurredAt(occurredAt);
   const missingRequired =
-    !subject.trim() || !occurredAt.trim() || occurredAtInvalid || missingCorrectionTarget || noHistoryForCorrection;
+    !subject.trim() ||
+    !occurredAt.trim() ||
+    occurredAtInvalid ||
+    missingCorrectionTarget ||
+    missingCorrectionBody ||
+    noHistoryForCorrection;
 
   const submitDisabled =
     submitting ||
@@ -321,6 +333,9 @@ export function ConfirmMergeModal({
     const trimmedOccurredAt = occurredAt.trim();
     const trimmedConfirmedBy = confirmedBy.trim();
     const selectedCorrects = kind === 'correction' ? correctsCommit.trim() : null;
+    const extraTrailers: Array<[string, string]> | undefined = encounter
+      ? [['X-Clinical-Encounter', encounter]]
+      : undefined;
 
     try {
       const res = await mergeBranch(
@@ -336,6 +351,7 @@ export function ConfirmMergeModal({
           body: trimmedBody || undefined,
           confirmed_by: trimmedConfirmedBy || undefined,
           session_ref: sessionRef,
+          extra_trailers: extraTrailers,
           acknowledge_unverified: needsYellowAck ? true : undefined,
           delete_branch: isStreamingOnBranch ? false : deleteBranch,
         },
@@ -372,6 +388,8 @@ export function ConfirmMergeModal({
           if (!err.report) {
             onRefreshPreview();
           }
+        } else if (err.status === 403 || err.code === 'policy_denied') {
+          setSubmitError(err.error || '临床策略门禁拒绝合入，请核对必填字段与就诊类型后重试。');
         } else {
           setSubmitError(err.error);
         }
@@ -517,6 +535,9 @@ export function ConfirmMergeModal({
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
                 <span>类型：{formatKindLabel(kind)}</span>
+                {formatEncounterLabel(encounter) && (
+                  <span>就诊：{formatEncounterLabel(encounter)}</span>
+                )}
                 <span>发生：{occurredAt}</span>
                 {confirmedBy && <span>确认者：{confirmedBy}</span>}
               </div>
@@ -558,9 +579,32 @@ export function ConfirmMergeModal({
                     color: 'var(--ink-primary)',
                   }}
                 >
-                  <option value="visit">病程记录</option>
-                  <option value="estimate-change">评估变更</option>
+                  <option value="entry">常规诊疗</option>
+                  <option value="estimate-change">估计变更</option>
                   <option value="correction">红字冲正</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span style={{ color: 'var(--ink-secondary)' }}>就诊类型（可选）</span>
+                <select
+                  aria-label="就诊类型"
+                  value={encounter}
+                  onChange={(e) => setEncounter(e.target.value as '' | ClinicalEncounterKind)}
+                  disabled={submitting}
+                  className="w-full px-2.5 py-1.5 text-xs focus:outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 'var(--radius-sm)',
+                    color: 'var(--ink-primary)',
+                  }}
+                >
+                  {ENCOUNTER_OPTIONS.map((opt) => (
+                    <option key={opt.value || 'none'} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </label>
 
@@ -640,22 +684,39 @@ export function ConfirmMergeModal({
               </label>
 
               <label className="block space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>补充说明 / 冲正原因（可选）</span>
+                <span
+                  style={{
+                    color: kind === 'correction' ? 'var(--color-correction)' : 'var(--ink-secondary)',
+                  }}
+                >
+                  {kind === 'correction' ? '冲正依据（必填） *' : '补充说明（可选）'}
+                </span>
                 <textarea
-                  aria-label="补充说明"
+                  aria-label={kind === 'correction' ? '冲正依据' : '补充说明'}
+                  aria-required={kind === 'correction'}
+                  aria-invalid={missingCorrectionBody}
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
                   disabled={submitting}
                   rows={2}
-                  placeholder="可选：记录本次确认补充背景或红字冲正原因"
+                  placeholder={
+                    kind === 'correction'
+                      ? '必填：请写明客观冲正依据（如检验复核结果、原始病历核对结论等）'
+                      : '可选：记录本次确认补充背景'
+                  }
                   className="w-full resize-y px-2.5 py-1.5 text-xs focus:outline-none"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
-                    border: '1px solid var(--border-hairline)',
+                    border: `1px solid ${missingCorrectionBody ? 'var(--color-fail-border)' : 'var(--border-hairline)'}`,
                     borderRadius: 'var(--radius-sm)',
                     color: 'var(--ink-primary)',
                   }}
                 />
+                {missingCorrectionBody && (
+                  <span className="block text-[10px]" style={{ color: 'var(--color-fail)' }}>
+                    红字冲正必须填写客观冲正依据后方可确认·留痕。
+                  </span>
+                )}
               </label>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -758,7 +819,7 @@ export function ConfirmMergeModal({
                   )}
                   {unverifiedItems.map((item) => (
                     <li key={item.spec_id}>
-                      • {formatCheckKindLabel(item.kind)}
+                      • {formatCheckKindLabel(item.kind, item.checker, item.detail)}
                       {item.source_rel_path ? `（${item.source_rel_path}）` : ''}：{item.detail}
                     </li>
                   ))}

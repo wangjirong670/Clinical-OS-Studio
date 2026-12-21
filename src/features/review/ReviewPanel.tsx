@@ -5,7 +5,7 @@ import { DiffViewer, countDiffLines, type DiffViewMode } from '../../components/
 import { deriveGateState, extractAckBinding } from '../../state/gate';
 import { useActiveThread, useAppDispatch, useAppState } from '../../state/store';
 import { parseThreadKey } from '../../state/types';
-import { getBranchFiles, previewBranch, writeBranchFile } from '../../transport/cases';
+import { getBranchFiles, previewBranch, writeBranchFile } from '../../transport/ledgers';
 import type {
   BranchFile,
   ClinicalKind,

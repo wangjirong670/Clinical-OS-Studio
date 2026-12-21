@@ -706,26 +706,26 @@ export function LeftSidebar({
           ) : (
             <ul className="space-y-0.5">
               {cases.map((item) => {
-                const isActive = item.case_id === activeCaseId;
-                const isExpanded = isActive && !collapsedCaseIds[item.case_id];
+                const isActive = item.ledger_id === activeCaseId;
+                const isExpanded = isActive && !collapsedCaseIds[item.ledger_id];
                 const handleCaseRowClick = () => {
                   if (isActive) {
                     setCollapsedCaseIds((prev) => ({
                       ...prev,
-                      [item.case_id]: !prev[item.case_id],
+                      [item.ledger_id]: !prev[item.ledger_id],
                     }));
                     return;
                   }
                   setCollapsedCaseIds((prev) => {
-                    if (!prev[item.case_id]) return prev;
+                    if (!prev[item.ledger_id]) return prev;
                     const next = { ...prev };
-                    delete next[item.case_id];
+                    delete next[item.ledger_id];
                     return next;
                   });
-                  onSelectCase(item.case_id);
+                  onSelectCase(item.ledger_id);
                 };
                 return (
-                  <li key={item.case_id}>
+                  <li key={item.ledger_id}>
                     <button
                       type="button"
                       aria-expanded={isExpanded}
@@ -767,7 +767,7 @@ export function LeftSidebar({
                         {onStartNewDraftInCase && (
                           <button
                             type="button"
-                            onClick={() => onStartNewDraftInCase(item.case_id)}
+                            onClick={() => onStartNewDraftInCase(item.ledger_id)}
                             className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
                             style={{
                               borderRadius: 'var(--radius-sm)',
@@ -795,7 +795,7 @@ export function LeftSidebar({
                           </p>
                         ) : (
                           sortedBranchSessions.map((sid) =>
-                            renderSessionRow(sid, { caseId: item.case_id, branch: activeBranch }, true),
+                            renderSessionRow(sid, { caseId: item.ledger_id, branch: activeBranch }, true),
                           )
                         )}
                       </div>

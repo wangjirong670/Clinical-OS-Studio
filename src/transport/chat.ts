@@ -16,13 +16,17 @@ export async function streamChat(
   baseUrlOverride?: string,
 ): Promise<{ sessionId: string | null }> {
   const baseUrl = getTransportBaseUrl(baseUrlOverride);
+  const payload: ChatRequest =
+    req.reasoning_effort === 'off'
+      ? { ...req, reasoning_effort: undefined }
+      : req;
   const response = await fetch(`${baseUrl}/api/chat`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     },
-    body: JSON.stringify(req),
+    body: JSON.stringify(payload),
     signal,
   });
 
@@ -30,7 +34,7 @@ export async function streamChat(
     throw await parseApiErrorResponse(response);
   }
 
-  const sessionId = response.headers.get('x-clinical-session-id');
+  const sessionId = response.headers.get('x-luoyin-session-id');
   if (sessionId) {
     handlers.onSessionId?.(sessionId);
   }

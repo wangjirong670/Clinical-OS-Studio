@@ -318,16 +318,18 @@ describe('M2 infra modals and ProviderSetupCard', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.includes('/api/clinician') && (!init?.method || init.method === 'GET')) {
+      if (url.includes('/api/operator') && (!init?.method || init.method === 'GET')) {
         return jsonResponse({
+          ok: true,
+          enabled: true,
+          filename: 'CLINICIAN.md',
           path: '/home/doc/.clinical-os/CLINICIAN.md',
           exists: true,
           content: '- 简洁分点',
-          clinician_instructions_loaded: true,
-          clinician_instructions_snapshot_taken: true,
+          snapshot_taken: true,
         });
       }
-      if (url.endsWith('/api/clinician') && init?.method === 'PUT') {
+      if (url.endsWith('/api/operator') && init?.method === 'PUT') {
         putMethod = 'PUT';
         putBody = JSON.parse(String(init.body)) as Record<string, unknown>;
         return jsonResponse({
@@ -379,39 +381,48 @@ describe('M2 infra modals and ProviderSetupCard', () => {
       if (String(input).includes('/api/doctor')) {
         calls += 1;
         return jsonResponse({
+          ok: true,
+          distro: 'Clinical-OS',
+          distro_version: '1.0.0',
+          kernel_abi_version: '0.1.0',
           provider: {
-            provider: 'mock',
-            model: 'mock-v1',
-            base_url: 'http://127.0.0.1:3000',
-            config_source: 'cli',
-            has_api_key: true,
-            api_key_source: 'mock',
+            config: {
+              kind: 'mock',
+              model: 'mock-v1',
+              base_url: 'http://127.0.0.1:3000',
+              config_source: 'cli',
+              has_api_key: true,
+              api_key_source: 'mock',
+            },
             probe: { reachable: true, models: [], error: null },
           },
           sources: {
-            primary: { alias: 'primary', path: '/sources', file_count: 4, available: true },
+            primary_root: '/sources',
             saved_mounts: [],
             plugin_mounts: [],
           },
           plugins: {
-            plugin_count: 1,
-            skill_count: 2,
+            plugins: [{ name: 'demo', skills: ['s1', 's2'] }],
             diagnostics: [],
           },
           clinician: {
+            ok: true,
+            enabled: true,
+            filename: 'CLINICIAN.md',
             path: '/CLINICIAN.md',
             exists: false,
-            clinician_instructions_loaded: false,
-            clinician_instructions_snapshot_taken: false,
+            content: '',
+            snapshot_taken: false,
           },
-          cases: {
-            cases: [
+          ledgers: {
+            data_dir_configured: true,
+            ledgers: [
               {
-                case_id: 'c1',
+                ledger_id: 'c1',
                 name: '演示病例',
                 main_head: 'oid1',
-                branches: [{ name: 'main', full_ref: 'refs/heads/main', head_oid: 'oid1', is_main: true }],
-                stale_locks: [],
+                branch_count: 1,
+                stale_lock_count: 0,
                 main_monotonicity: { status: 'monotonic', last_known_main: 'oid1', current_main: 'oid1' },
               },
             ],

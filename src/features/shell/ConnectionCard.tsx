@@ -69,7 +69,9 @@ export function ConnectionCard({
       !managedBackend.bin_path &&
       managedBackend.error,
   );
-  const showConsentModal = isCoreMissing && !consentDismissed;
+  const showConsentModal =
+    (isCoreMissing || (Boolean(errorInfo?.isIncompatible) && isDesktop && Boolean(onInstallLocalBackend))) &&
+    !consentDismissed;
 
   const handleInstallCore = async () => {
     if (!onInstallLocalBackend || installingCore) return;
@@ -119,7 +121,7 @@ export function ConnectionCard({
   const insecureHttp = isInsecureRemoteHttp(draftUrl);
   const managedError = isDesktop && managedBackend?.error ? managedBackend.error : null;
   const title = errorInfo?.isIncompatible
-    ? '后端接口版本不兼容'
+    ? `核心版本不兼容（需要 Clinical-OS ${CORE_RELEASE_VERSION}+）`
     : managedError
       ? '本机托管服务启动失败'
       : branding.connectionTitle;
@@ -216,7 +218,7 @@ export function ConnectionCard({
               />
               {restartingLocal ? '正在启动…' : '重试启动本机服务'}
             </button>
-            {isCoreMissing && (
+            {(isCoreMissing || (errorInfo?.isIncompatible && isDesktop && onInstallLocalBackend)) && (
               <button
                 type="button"
                 disabled={installingCore}
@@ -229,7 +231,9 @@ export function ConnectionCard({
                 }}
               >
                 <Download className="h-3 w-3" aria-hidden="true" />
-                下载官方核心（AGPL-3.0）
+                {errorInfo?.isIncompatible
+                  ? `下载并升级至 ${CORE_RELEASE_VERSION}（AGPL-3.0）`
+                  : '下载官方核心（AGPL-3.0）'}
               </button>
             )}
           </div>

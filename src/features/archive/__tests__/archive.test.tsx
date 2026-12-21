@@ -58,40 +58,73 @@ describe('M2 archive & right drawer', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      if (url.endsWith('/api/cases/c1/timeline')) {
-        // Deliberately unsorted response
+      if (url.endsWith('/api/ledgers/c1/timeline')) {
+        // Deliberately unsorted event_timeline response; posting_timeline ordered by confirmed_at
+        const unsortedEvents = [
+          {
+            commit_oid: commitVisit,
+            subject: '复诊随访记录',
+            kind: 'entry',
+            occurred_at: '2026-12-12T08:00:00Z',
+            confirmed_at: '2026-12-12T08:10:00Z',
+            extra_trailers: [['X-Clinical-Encounter', 'follow-up']],
+            effective: true,
+            corrected_by: [],
+            corrects_commit: null,
+          },
+          {
+            commit_oid: commitOld,
+            subject: '初诊记录：体温 37.2',
+            kind: 'entry',
+            occurred_at: '2026-12-10T09:00:00Z',
+            confirmed_at: '2026-12-10T09:05:00Z',
+            extra_trailers: [['X-Clinical-Encounter', 'outpatient']],
+            effective: false,
+            corrected_by: [commitCorr],
+            corrects_commit: null,
+          },
+          {
+            commit_oid: commitCorr,
+            subject: '红字冲正：体温应为 38.5',
+            kind: 'correction',
+            occurred_at: '2026-12-11T10:00:00Z',
+            confirmed_at: '2026-12-11T10:30:00Z',
+            effective: true,
+            corrected_by: [],
+            corrects_commit: commitOld,
+          },
+        ];
         return jsonResponse({
           ok: true,
-          case_id: 'c1',
-          entries: [
-            {
-              commit_oid: commitVisit,
-              subject: '复诊随访记录',
-              kind: 'visit',
-              occurred_at: '2026-12-12T08:00:00Z',
-              effective: true,
-              corrected_by: [],
-              corrects_commit: null,
-            },
-            {
-              commit_oid: commitOld,
-              subject: '初诊记录：体温 37.2',
-              kind: 'visit',
-              occurred_at: '2026-12-10T09:00:00Z',
-              effective: false,
-              corrected_by: [commitCorr],
-              corrects_commit: null,
-            },
-            {
-              commit_oid: commitCorr,
-              subject: '红字冲正：体温应为 38.5',
-              kind: 'correction',
-              occurred_at: '2026-12-11T10:00:00Z',
-              effective: true,
-              corrected_by: [],
-              corrects_commit: commitOld,
-            },
-          ],
+          ledger_id: 'c1',
+          event_timeline: unsortedEvents,
+          posting_timeline: [unsortedEvents[1], unsortedEvents[0], unsortedEvents[2]],
+        });
+      }
+      if (url.endsWith(`/api/ledgers/c1/notes/${commitVisit}`)) {
+        return jsonResponse({
+          ok: true,
+          commit_oid: commitVisit,
+          report: {
+            branch_head: 'bh-visit',
+            generated_at: '2026-12-12T08:10:00Z',
+            check_specs: [],
+            results: [
+              {
+                spec_id: 'dose-1',
+                kind: 'custom',
+                checker: 'clinical_dose_unit',
+                status: 'PASS',
+                detail: 'weight_dose 校验通过：10 mg/kg × 50 kg = 500 mg',
+              },
+            ],
+            pass_count: 1,
+            unverified_count: 0,
+            fail_count: 0,
+            overall_status: 'PASS',
+            claims_stale: false,
+            report_sha256: 'note-sha-visit-123456',
+          },
         });
       }
       return jsonResponse({ ok: false }, 404);
@@ -142,6 +175,18 @@ describe('M2 archive & right drawer', () => {
     // Secondary correction trigger on effective entry
     fireEvent.click(within(screen.getByTestId(`timeline-entry-${commitVisit}`)).getByRole('button', { name: '发起红字冲正' }));
     expect(onOpenCorrection).toHaveBeenCalledWith(commitVisit);
+
+    // Load refs/notes/verify on demand and render custom clinical_dose_unit result
+    fireEvent.click(within(screen.getByTestId(`timeline-entry-${commitVisit}`)).getByRole('button', { name: '查看验真报告' }));
+    const notePanel = await screen.findByTestId(`verify-note-${commitVisit}`);
+    expect(await within(notePanel).findByText('临床剂量与单位核对')).toBeInTheDocument();
+    expect(within(notePanel).getByText(/weight_dose 校验通过/)).toBeInTheDocument();
+
+    // Switch dual-axis to posting_timeline
+    fireEvent.click(screen.getByRole('button', { name: '按过账时间' }));
+    const postingItems = within(list).getAllByRole('listitem');
+    expect(postingItems[1]).toHaveAttribute('data-commit-oid', commitVisit);
+    expect(postingItems[2]).toHaveAttribute('data-commit-oid', commitCorr);
   });
 
   it('browses read-only main files without any edit controls and exports markdown with policy header template', async () => {
@@ -164,24 +209,24 @@ describe('M2 archive & right drawer', () => {
     try {
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
         const url = String(input);
-        if (url.endsWith('/api/cases/case-42/timeline')) {
-          return jsonResponse({ ok: true, case_id: 'case-42', entries: [] });
+        if (url.endsWith('/api/ledgers/case-42/timeline')) {
+          return jsonResponse({ ok: true, ledger_id: 'case-42', event_timeline: [], posting_timeline: [] });
         }
-        if (url.endsWith('/api/cases/case-42/branches/main/files')) {
+        if (url.endsWith('/api/ledgers/case-42/branches/main/files')) {
           return jsonResponse({
             ok: true,
             branch: 'main',
             read_only: true,
             files: [
-              { path: 'admission.md', size: 24, content: '# 入院记录\n主诉：发热 3 天' },
+              { path: 'admission.md', bytes: 24, content: '# 入院记录\n主诉：发热 3 天' },
             ],
             proposal_draft: null,
           });
         }
-        if (url.endsWith('/api/cases/case-42/export')) {
+        if (url.endsWith('/api/ledgers/case-42/export')) {
           return jsonResponse({
             ok: true,
-            case_id: 'case-42',
+            ledger_id: 'case-42',
             file_count: 1,
             filename: 'case-42-main.md',
             markdown: '# 入院记录\n主诉：发热 3 天',

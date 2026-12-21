@@ -53,7 +53,7 @@ export function DoctorPanel({
     try {
       const res = await getDoctorReport(
         {
-          caseId: caseId ?? undefined,
+          ledgerId: caseId ?? undefined,
           branch: branch ?? undefined,
           sessionId: sessionId ?? undefined,
         },
@@ -80,7 +80,12 @@ export function DoctorPanel({
   return (
     <div className="infra-panel-stack">
       <div className="flex items-center justify-between gap-2">
-        <p className="infra-section-desc">只读运行状态诊断，共 5 个检查区。</p>
+        <p className="infra-section-desc">
+          只读运行状态诊断，共 5 个检查区
+          {report?.distro_version
+            ? ` · ${report.distro ?? 'Clinical-OS'} v${report.distro_version}${report.kernel_abi_version ? `（ABI ${report.kernel_abi_version}）` : ''}`
+            : '。'}
+        </p>
         <button
           type="button"
           className="infra-btn infra-btn--secondary"
@@ -150,7 +155,9 @@ export function DoctorPanel({
               <span className="infra-kv-key">主资料目录</span>
               <span className="infra-kv-value infra-mono">
                 {report.sources.primary
-                  ? `${report.sources.primary.path}（${report.sources.primary.file_count} 文件）`
+                  ? report.sources.primary.file_count > 0
+                    ? `${report.sources.primary.path}（${report.sources.primary.file_count} 文件）`
+                    : report.sources.primary.path
                   : '未配置'}
               </span>
               <span className="infra-kv-key">已保存挂载</span>
@@ -209,30 +216,32 @@ export function DoctorPanel({
           <section className="infra-section" aria-label="病例概览">
             <div className="infra-section-header">
               <h3 className="infra-section-title">5. 病例概览</h3>
-              <span className="infra-chip">{report.cases.cases.length} 例</span>
+              <span className="infra-chip">{report.ledgers.ledgers.length} 例</span>
             </div>
-            {report.cases.error ? (
+            {report.ledgers.error ? (
               <div className="infra-banner infra-banner--error">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{report.cases.error}</span>
+                <span>{report.ledgers.error}</span>
               </div>
-            ) : report.cases.cases.length === 0 ? (
+            ) : report.ledgers.ledgers.length === 0 ? (
               <p className="infra-section-desc">当前数据目录下暂无病例。</p>
             ) : (
               <ul className="infra-list">
-                {report.cases.cases.map((c) => {
+                {report.ledgers.ledgers.map((c) => {
                   const isRewrite = c.main_monotonicity?.status === 'external_rewrite_detected';
+                  const branchCount = c.branch_count ?? c.branches?.length ?? 0;
+                  const staleLockCount = c.stale_lock_count ?? c.stale_locks?.length ?? 0;
                   return (
-                    <li key={c.case_id} className="infra-list-item">
+                    <li key={c.ledger_id} className="infra-list-item">
                       <div className="infra-list-row">
                         <span className="text-xs font-medium" style={{ color: 'var(--ink-primary)' }}>
                           {c.name}
                         </span>
                         <div className="flex items-center gap-1.5">
-                          <span className="infra-chip">{c.branches.length} 分支</span>
-                          {c.stale_locks.length > 0 && (
+                          <span className="infra-chip">{branchCount} 分支</span>
+                          {staleLockCount > 0 && (
                             <span className="infra-chip infra-chip--warn">
-                              {c.stale_locks.length} 残留锁
+                              {staleLockCount} 残留锁
                             </span>
                           )}
                           {isRewrite && (

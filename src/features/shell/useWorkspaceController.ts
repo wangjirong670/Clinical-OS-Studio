@@ -19,11 +19,11 @@ import { useAppDispatch, useAppState } from '../../state/store';
 import { makeCaseThreadKey, makeUnassignedThreadKey } from '../../state/types';
 import {
   createBranch,
-  createCase,
+  createLedger,
   deleteBranch,
-  getCase,
-  listCases,
-} from '../../transport/cases';
+  getLedger,
+  listLedgers,
+} from '../../transport/ledgers';
 import { ApiError, checkHealth } from '../../transport/client';
 import { deleteSession, getSession, listSessions, restoreSession } from '../../transport/sessions';
 import { getProviderConfig, getWorkspaceStatus, listSources } from '../../transport/sources';
@@ -69,7 +69,7 @@ export interface SessionActionTarget {
 
 function summarizeRecords(records: SessionRecord[]): string | null {
   for (const rec of records) {
-    if (rec.type === 'user_msg' && typeof rec.content === 'string') {
+    if ((rec.type === 'user_message' || rec.type === 'user_msg') && typeof rec.content === 'string') {
       const cleaned = rec.content.replace(/\s+/g, ' ').trim();
       if (cleaned.length > 0) {
         return cleaned.length > 36 ? `${cleaned.slice(0, 36)}…` : cleaned;
@@ -162,13 +162,26 @@ export function useWorkspaceController() {
           await Promise.allSettled([
             getProviderConfig(targetBaseUrl),
             listProviderProfiles(targetBaseUrl),
-            listCases(targetBaseUrl),
+            listLedgers(targetBaseUrl),
             listSessions(undefined, targetBaseUrl),
             getWorkspaceStatus(targetBaseUrl),
             listSources(targetBaseUrl),
           ]);
 
         if (seq !== connectSeqRef.current) return;
+
+        if (
+          casesRes.status === 'rejected' &&
+          casesRes.reason instanceof ApiError &&
+          casesRes.reason.status === 404
+        ) {
+          throw new ApiError({
+            status: 404,
+            code: 'contract_mismatch',
+            error:
+              '当前连接的后端未提供 /api/ledgers 接口（检测到旧版核心），请升级核心至 Clinical-OS v1.0.0+（LuoYin 内核）后再连接。',
+          });
+        }
 
         const nextConfig = configRes.status === 'fulfilled' ? configRes.value : null;
         setProviderConfig(nextConfig);
@@ -434,8 +447,8 @@ export function useWorkspaceController() {
     ) => {
       const scope: SessionScope =
         branchName === 'main'
-          ? { case_id: detail.case_id }
-          : { case_id: detail.case_id, branch: branchName };
+          ? { ledger_id: detail.ledger_id }
+          : { ledger_id: detail.ledger_id, branch: branchName };
 
       const sessions = await listSessions(scope, targetBaseUrl);
       if (seq !== caseSeqRef.current) return;
@@ -444,7 +457,7 @@ export function useWorkspaceController() {
       setActiveBranch(branchName);
       setBranchSessions(sessions);
 
-      const threadKey = makeCaseThreadKey(detail.case_id, branchName, null);
+      const threadKey = makeCaseThreadKey(detail.ledger_id, branchName, null);
       dispatch({ type: 'SET_ACTIVE_THREAD', threadKey, sessionId: null });
       dispatch({
         type: 'SET_THREAD_BRANCH_HEAD',
@@ -465,7 +478,7 @@ export function useWorkspaceController() {
       setLastMergeNotice((prev) => (prev && prev.caseId === caseId ? prev : null));
 
       try {
-        const detail = await getCase(caseId, baseUrl);
+        const detail = await getLedger(caseId, baseUrl);
         if (seq !== caseSeqRef.current || activeCaseIdRef.current !== caseId) return;
 
         setActiveCaseDetail(detail);
@@ -490,7 +503,7 @@ export function useWorkspaceController() {
   const selectBranch = useCallback(
     async (branchName: string) => {
       if (!activeCaseDetail) return;
-      const caseId = activeCaseDetail.case_id;
+      const caseId = activeCaseDetail.ledger_id;
       const seq = ++caseSeqRef.current;
       setLoadingCase(true);
       setWorkspaceError(null);
@@ -521,14 +534,14 @@ export function useWorkspaceController() {
       }
 
       try {
-        const created = await createCase(trimmed, baseUrl);
-        const freshCases = await listCases(baseUrl).catch(() => null);
+        const created = await createLedger(trimmed, baseUrl);
+        const freshCases = await listLedgers(baseUrl).catch(() => null);
         if (freshCases) {
           setCases(freshCases);
         } else {
-          setCases((prev) => [created, ...prev.filter((c) => c.case_id !== created.case_id)]);
+          setCases((prev) => [created, ...prev.filter((c) => c.ledger_id !== created.ledger_id)]);
         }
-        await selectCase(created.case_id);
+        await selectCase(created.ledger_id);
         return { ok: true };
       } catch (err) {
         return {
@@ -556,7 +569,7 @@ export function useWorkspaceController() {
 
       try {
         const created = await createBranch(targetCaseId, targetName, baseUrl);
-        const detail = await getCase(targetCaseId, baseUrl);
+        const detail = await getLedger(targetCaseId, baseUrl);
         if (activeCaseIdRef.current !== targetCaseId) {
           return { ok: true };
         }
@@ -599,7 +612,7 @@ export function useWorkspaceController() {
 
       try {
         await deleteBranch(targetCaseId, branchName, baseUrl);
-        const freshDetail = await getCase(targetCaseId, baseUrl);
+        const freshDetail = await getLedger(targetCaseId, baseUrl);
         if (activeCaseIdRef.current !== targetCaseId) {
           return { ok: true };
         }
@@ -660,7 +673,7 @@ export function useWorkspaceController() {
         setActiveBranch(created.name);
         setBranchSessions([]);
         setActiveCaseDetail((prev) => {
-          if (!prev || prev.case_id !== caseId) return prev;
+          if (!prev || prev.ledger_id !== caseId) return prev;
           const nextBranches = [
             ...prev.branches.filter((b) => b.name !== created.name),
             created,
@@ -707,8 +720,8 @@ export function useWorkspaceController() {
         threadKey = makeCaseThreadKey(scope.caseId, scope.branch, sessionId);
         apiScope =
           scope.branch === 'main'
-            ? { case_id: scope.caseId }
-            : { case_id: scope.caseId, branch: scope.branch };
+            ? { ledger_id: scope.caseId }
+            : { ledger_id: scope.caseId, branch: scope.branch };
       } else {
         caseSeqRef.current += 1;
         activeCaseIdRef.current = null;
@@ -814,20 +827,20 @@ export function useWorkspaceController() {
 
       try {
         const [freshDetail, freshCases] = await Promise.all([
-          getCase(params.caseId, baseUrl),
-          listCases(baseUrl).catch(() => null),
+          getLedger(params.caseId, baseUrl),
+          listLedgers(baseUrl).catch(() => null),
         ]);
         if (freshCases) {
           setCases(freshCases);
         }
-        // Guard against race if user switched to another case while awaiting getCase.
+        // Guard against race if user switched to another case while awaiting getLedger.
         if (activeCaseIdRef.current === params.caseId) {
           setActiveCaseDetail(freshDetail);
           const picked = pickDefaultWorkBranch(freshDetail.branches);
           setHasMultipleWorkBranches(picked.hasMultipleWorkBranches);
 
           if (params.outcome.branch_deleted) {
-            const mainSessions = await listSessions({ case_id: params.caseId }, baseUrl).catch(
+            const mainSessions = await listSessions({ ledger_id: params.caseId }, baseUrl).catch(
               () => [],
             );
             if (activeCaseIdRef.current === params.caseId) {
@@ -941,8 +954,8 @@ export function useWorkspaceController() {
 
         const apiScope: SessionScope | undefined = target.scope
           ? target.scope.branch === 'main'
-            ? { case_id: target.scope.caseId }
-            : { case_id: target.scope.caseId, branch: target.scope.branch }
+            ? { ledger_id: target.scope.caseId }
+            : { ledger_id: target.scope.caseId, branch: target.scope.branch }
           : undefined;
         try {
           await deleteSession(target.sessionId, apiScope, baseUrl);
@@ -1030,8 +1043,8 @@ export function useWorkspaceController() {
         for (const target of targets) {
           const apiScope: SessionScope | undefined = target.scope
             ? target.scope.branch === 'main'
-              ? { case_id: target.scope.caseId }
-              : { case_id: target.scope.caseId, branch: target.scope.branch }
+              ? { ledger_id: target.scope.caseId }
+              : { ledger_id: target.scope.caseId, branch: target.scope.branch }
             : undefined;
           const detail = await getSession(target.sessionId, apiScope, baseUrl);
           chunks.push(
@@ -1114,8 +1127,8 @@ export function useWorkspaceController() {
 
         const apiScope: SessionScope | undefined = item.scope
           ? item.scope.branch === 'main'
-            ? { case_id: item.scope.caseId }
-            : { case_id: item.scope.caseId, branch: item.scope.branch }
+            ? { ledger_id: item.scope.caseId }
+            : { ledger_id: item.scope.caseId, branch: item.scope.branch }
           : undefined;
 
         try {

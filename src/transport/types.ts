@@ -3,17 +3,27 @@ export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high';
 export type ApiKeySource = 'override' | 'env' | 'none';
 export type OverallVerificationStatus = 'PASS' | 'UNVERIFIED' | 'FAIL';
 export type CheckStatus = 'PASS' | 'UNVERIFIED' | 'FAIL';
-export type ClinicalKind = 'visit' | 'estimate-change' | 'correction';
+export type ClinicalKind = 'entry' | 'estimate-change' | 'correction';
+export type ClinicalEncounterKind =
+  | 'outpatient'
+  | 'follow-up'
+  | 'inpatient'
+  | 'emergency'
+  | 'consultation';
 
 export interface HealthResponse {
   ok: boolean;
+  abi_version: string;
   provider: ProviderKind;
   model: string;
-  base_url: string;
+  base_url?: string;
+  mcp_enabled?: boolean;
+  data_dir_configured?: boolean;
+  source_dir_configured?: boolean;
   model_display_name?: string | null;
   context_window_tokens?: number | null;
-  auto_compact_percent: number;
-  input_modalities: string[];
+  auto_compact_percent?: number;
+  input_modalities?: string[];
   reasoning_effort?: ReasoningEffort | null;
   active_profile_id?: string | null;
 }
@@ -53,23 +63,34 @@ export interface McpSummary {
 
 export interface ReloadMcpResponse {
   ok: true;
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  warnings?: string[];
   mcp: McpSummary;
 }
 
 export interface WorkspaceStatus {
   ok: boolean;
-  data_dir: string;
-  source_dir: string | null;
-  source_file_count: number;
-  os_user: string;
-  provider: ProviderKind;
-  model: string;
-  base_url: string;
+  abi_version?: string;
+  mcp_enabled?: boolean;
+  data_dir_configured?: boolean;
+  source_dir_configured?: boolean;
+  ledger_count?: number;
+  data_dir?: string;
+  source_dir?: string | null;
+  source_file_count?: number;
+  os_user?: string;
+  provider?: ProviderKind;
+  model?: string;
+  base_url?: string;
   context_window_tokens?: number | null;
-  auto_compact_percent: number;
-  input_modalities: string[];
+  auto_compact_percent?: number;
+  input_modalities?: string[];
   plugins: PluginInfo[];
+  plugin_diagnostics?: DoctorPluginDiagnostic[];
   mcp_servers?: McpServerSummary[];
+  mcp_tool_count?: number;
+  mcp_warnings?: string[];
 }
 
 export interface ModelProfileStatus {
@@ -195,14 +216,20 @@ export interface UpdateProviderConfigInput {
   reasoning_effort?: ReasoningEffort | null;
 }
 
-export interface ClinicianInstructionsView {
+export interface OperatorInstructionsView {
+  ok?: boolean;
+  enabled?: boolean;
+  filename?: string;
   path: string | null;
   exists: boolean;
   content: string | null;
   read_error?: string;
+  snapshot_taken?: boolean;
   clinician_instructions_loaded: boolean;
   clinician_instructions_snapshot_taken: boolean;
 }
+
+export type ClinicianInstructionsView = OperatorInstructionsView;
 
 export interface UpdateClinicianInstructionsResult {
   ok: true;
@@ -213,6 +240,17 @@ export interface UpdateClinicianInstructionsResult {
   requires_new_session: boolean;
 }
 
+export interface DoctorProviderConfigSection {
+  kind?: ProviderKind;
+  provider?: ProviderKind;
+  model: string;
+  base_url?: string;
+  config_source?: string;
+  has_api_key: boolean;
+  api_key_source?: string;
+  is_active?: boolean;
+}
+
 export interface DoctorProviderSection {
   provider: ProviderKind;
   model: string;
@@ -220,6 +258,7 @@ export interface DoctorProviderSection {
   config_source: string;
   has_api_key: boolean;
   api_key_source: string;
+  config?: DoctorProviderConfigSection;
   probe: ProviderProbeResult;
 }
 
@@ -231,27 +270,40 @@ export interface DoctorPluginDiagnostic {
 export interface DoctorPluginsSection {
   plugin_count: number;
   skill_count: number;
+  plugins?: PluginInfo[];
   diagnostics: DoctorPluginDiagnostic[];
+  mcp_enabled?: boolean;
+  mcp_tool_count?: number;
+  mcp_warnings?: string[];
 }
 
 export interface DoctorClinicianSection {
+  ok?: boolean;
+  enabled?: boolean;
+  filename?: string;
   path: string | null;
   exists: boolean;
+  snapshot_taken?: boolean;
   clinician_instructions_loaded: boolean;
   clinician_instructions_snapshot_taken: boolean;
 }
 
-export interface DoctorCasesSection {
-  cases: CaseSummary[];
+export interface DoctorLedgersSection {
+  data_dir_configured?: boolean;
+  ledgers: LedgerSummary[];
   error?: string | null;
 }
 
 export interface DoctorReport {
+  ok?: boolean;
+  distro?: string;
+  distro_version?: string;
+  kernel_abi_version?: string;
   provider: DoctorProviderSection;
   sources: SourceMountsOverview;
   plugins: DoctorPluginsSection;
   clinician: DoctorClinicianSection;
-  cases: DoctorCasesSection;
+  ledgers: DoctorLedgersSection;
 }
 
 export interface BranchInfo {
@@ -277,14 +329,18 @@ export type MonotonicityInfo =
       warning?: string;
     };
 
-export interface CaseSummary {
-  case_id: string;
+export interface LedgerSummary {
+  ledger_id: string;
   name: string;
   main_head: string;
-  branches: BranchInfo[];
-  stale_locks: StaleLockFile[];
+  branch_count?: number;
+  stale_lock_count?: number;
+  branches?: BranchInfo[];
+  stale_locks?: StaleLockFile[];
   main_monotonicity: MonotonicityInfo;
 }
+
+export type CaseSummary = LedgerSummary;
 
 export interface MainFileRef {
   blob_oid: string;
@@ -300,6 +356,7 @@ export interface CommitTrailers {
   session_ref?: string;
   verified_report_sha256?: string;
   verified_summary?: string;
+  extra_trailers?: Array<[string, string]>;
 }
 
 export interface MainHistoryEntry {
@@ -310,38 +367,66 @@ export interface MainHistoryEntry {
   trailers?: CommitTrailers;
 }
 
-export interface CaseDetail extends CaseSummary {
-  main_files: MainFileRef[];
+export interface LedgerDetail extends LedgerSummary {
+  branches: BranchInfo[];
+  stale_locks: StaleLockFile[];
+  main_files?: MainFileRef[];
   main_history: MainHistoryEntry[];
 }
+
+export type CaseDetail = LedgerDetail;
+
+export type TimelineView = 'event' | 'posting';
 
 export interface TimelineEntry {
   commit_oid: string;
   subject: string;
   kind: ClinicalKind;
   occurred_at: string;
+  confirmed_at?: string;
+  confirmed_by?: string;
+  verified_summary?: string;
+  extra_trailers?: Array<[string, string]>;
   effective: boolean;
   corrected_by: string[];
-  corrects_commit: string | null;
+  corrects_commit?: string | null;
 }
 
-export interface CaseTimelineResponse {
+export interface LedgerTimelineResponse {
   ok: true;
-  case_id: string;
+  ledger_id: string;
+  event_timeline: TimelineEntry[];
+  posting_timeline: TimelineEntry[];
+}
+
+export interface LedgerTimelineViewResponse {
+  ok: true;
+  ledger_id: string;
+  view: TimelineView;
   entries: TimelineEntry[];
 }
 
-export interface ExportCaseResponse {
+export interface VerifyNoteResponse {
   ok: true;
-  case_id: string;
+  commit_oid: string;
+  report: VerifyReport;
+}
+
+export interface ExportLedgerResponse {
+  ok: true;
+  ledger_id: string;
   file_count: number;
   filename: string;
   markdown: string;
 }
 
+export type ExportCaseResponse = ExportLedgerResponse;
+
 export interface BranchFile {
   path: string;
-  size: number;
+  size?: number;
+  bytes?: number;
+  is_binary?: boolean;
   content: string;
 }
 
@@ -353,7 +438,8 @@ export interface CheckSpec {
 
 export interface CheckResult {
   spec_id: string;
-  kind: 'verify_quote' | 'calc' | 'date_diff' | string;
+  kind: 'verify_quote' | 'calc' | 'date_diff' | 'custom' | string;
+  checker?: string;
   status: CheckStatus;
   source_rel_path?: string;
   source_sha256?: string;
@@ -413,8 +499,36 @@ export interface PreviewDetail {
   verify_report: VerifyReport;
 }
 
+export interface BranchDiffDetail {
+  branch: string;
+  branch_head: string;
+  main_head: string;
+  diffs: PreviewDiffItem[];
+  proposal: MergeProposalDraft | null;
+  proposal_stale: boolean;
+}
+
+export interface BranchDiffResponse {
+  ok: boolean;
+  diff: BranchDiffDetail;
+}
+
+export interface SaveProposalRequest {
+  kind: ClinicalKind;
+  occurred_at: string;
+  corrects_commit?: string | null;
+  summary: string;
+  claims: CheckSpec[];
+}
+
+export interface SaveProposalResponse {
+  ok: boolean;
+  branch: string;
+  proposal_draft: MergeProposalDraft;
+}
+
 /**
- * Authoritative preview & verification payload from POST /api/cases/{id}/branches/{branch}/preview.
+ * Authoritative preview & verification payload from POST /api/ledgers/{ledger_id}/branches/{branch}/preview.
  * The backend-provided tuple (preview.branch_head, preview.main_head, report.report_sha256 —
  * also mirrored at preview.verify_report.report_sha256) is the exact ack-binding tuple for S2/S7.
  */
@@ -438,6 +552,7 @@ export interface MergeRequest {
   body?: string;
   confirmed_by?: string;
   session_ref?: string;
+  extra_trailers?: Array<[string, string]>;
   acknowledge_unverified?: boolean;
   delete_branch?: boolean;
 }
@@ -462,7 +577,7 @@ export interface ChatAttachmentRef {
 
 export interface ChatRequest {
   message: string;
-  case_id?: string;
+  ledger_id?: string;
   branch?: string;
   session_id?: string;
   enable_tools?: boolean;
@@ -553,7 +668,7 @@ export type StreamEvent =
   | { type: 'error'; message?: string; error?: string; code?: string };
 
 export interface SessionScope {
-  case_id?: string;
+  ledger_id?: string;
   branch?: string;
 }
 
@@ -576,12 +691,12 @@ export type SessionRecord =
   | {
       type: 'session_meta';
       session_id: string;
-      case_id?: string | null;
+      ledger_id?: string | null;
       created_at: string;
       model?: string | null;
     }
   | {
-      type: 'user_msg';
+      type: 'user_message' | 'user_msg';
       content: string;
       timestamp: string;
       attachments?: TranscriptAttachmentRef[];
@@ -633,7 +748,8 @@ export interface SessionDetailResponse {
   ok: boolean;
   session_id: string;
   records: SessionRecord[];
-  parse_errors: number;
+  parse_errors?: number;
+  skipped_corrupt_lines?: number;
 }
 
 export interface DeleteSessionResponse {
@@ -643,7 +759,7 @@ export interface DeleteSessionResponse {
 }
 
 export interface CompactRequest {
-  case_id?: string;
+  ledger_id?: string;
   branch?: string;
   session_id?: string;
   instruction?: string;
@@ -660,7 +776,7 @@ export interface CompactResponse {
 }
 
 export interface ResetRequest {
-  case_id?: string;
+  ledger_id?: string;
   branch?: string;
   session_id?: string;
 }
@@ -711,6 +827,7 @@ export type SourceMountRecord = MountEntry;
 
 export interface SourceMountsOverview {
   primary: SourceMountRecord | null;
+  primary_root?: string | null;
   saved_mounts: SourceMountRecord[];
   plugin_mounts: SourceMountRecord[];
 }

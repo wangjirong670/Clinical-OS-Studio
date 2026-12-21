@@ -11,7 +11,7 @@ import type {
 function scopeQuery(scope?: SessionScope): string {
   if (!scope) return '';
   return buildQueryString({
-    case_id: scope.case_id,
+    ledger_id: scope.ledger_id,
     branch: scope.branch,
   });
 }

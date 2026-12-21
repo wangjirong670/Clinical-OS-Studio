@@ -9,10 +9,10 @@ export interface SystemReceiptMessageProps {
 
 function formatClinicalKindLabel(kind: ClinicalKind): string {
   switch (kind) {
-    case 'visit':
-      return '病程记录';
+    case 'entry':
+      return '常规诊疗';
     case 'estimate-change':
-      return '评估变更';
+      return '估计变更';
     case 'correction':
       return '红字冲正';
   }

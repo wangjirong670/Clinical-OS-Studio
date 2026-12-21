@@ -137,7 +137,7 @@ export function formatTranscriptToMarkdown(
   ];
 
   for (const rec of records) {
-    if (rec.type === 'user_msg' && typeof rec.content === 'string') {
+    if ((rec.type === 'user_message' || rec.type === 'user_msg') && typeof rec.content === 'string') {
       lines.push('## 医生', '', rec.content.trim(), '');
     } else if (rec.type === 'assistant_turn' && typeof rec.content === 'string') {
       lines.push('## 助手', '', rec.content.trim(), '');

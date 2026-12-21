@@ -36,6 +36,7 @@ function sseResponse(
 function makeMockHealth(overrides: Record<string, unknown> = {}) {
   return {
     ok: true,
+    abi_version: '0.1.0',
     provider: 'mock',
     model: 'mock-clinical-v1',
     base_url: 'http://127.0.0.1:3000',
@@ -67,7 +68,7 @@ function makeMockProviderConfig(overrides: Record<string, unknown> = {}) {
 
 const SAMPLE_CASES = [
   {
-    case_id: 'case-zhang',
+    ledger_id: 'case-zhang',
     name: '张某某',
     main_head: 'oid-main-1',
     branches: [
@@ -82,7 +83,7 @@ const SAMPLE_CASES = [
     main_monotonicity: { current_main: 'oid-main-1', last_known_main: 'oid-main-1', status: 'ok' },
   },
   {
-    case_id: 'case-li',
+    ledger_id: 'case-li',
     name: '李某某',
     main_head: 'oid-main-2',
     branches: [
@@ -112,7 +113,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
 
       if (url.endsWith('/api/chat')) {
@@ -136,7 +137,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
             status: 200,
             headers: {
               'Content-Type': 'text/event-stream',
-              'x-clinical-session-id': 'sess-unassigned-1',
+              'x-luoyin-session-id': 'sess-unassigned-1',
             },
           });
         }
@@ -146,7 +147,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
             { type: 'content_delta', text: '完整后续回答' },
             { type: 'done' },
           ],
-          { 'x-clinical-session-id': 'sess-unassigned-1' },
+          { 'x-luoyin-session-id': 'sess-unassigned-1' },
         );
       }
 
@@ -174,13 +175,13 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     expect(chatPayloads).toHaveLength(2);
     expect(chatPayloads[0]).toEqual({
       message: '评估胸痛',
-      case_id: undefined,
+      ledger_id: undefined,
       branch: undefined,
       session_id: undefined,
     });
     expect(chatPayloads[1]).toEqual({
       message: '继续分析',
-      case_id: undefined,
+      ledger_id: undefined,
       branch: undefined,
       session_id: 'sess-unassigned-1',
     });
@@ -194,19 +195,19 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
 
-      if (url.endsWith('/api/cases/case-li')) {
+      if (url.endsWith('/api/ledgers/case-li')) {
         return jsonResponse({
           ok: true,
-          case: { ...SAMPLE_CASES[1], main_files: [], main_history: [] },
+          ledger: { ...SAMPLE_CASES[1], main_files: [], main_history: [] },
         });
       }
-      if (url.endsWith('/api/sessions?case_id=case-li')) {
+      if (url.endsWith('/api/sessions?ledger_id=case-li')) {
         return jsonResponse({ ok: true, sessions: [] });
       }
-      if (url.endsWith('/api/cases/case-li/branches') && init?.method === 'POST') {
+      if (url.endsWith('/api/ledgers/case-li/branches') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as { name: string };
         createdBranchName = body.name;
         return jsonResponse(
@@ -221,7 +222,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
           201,
         );
       }
-      if (url.endsWith('/api/cases/case-li/branches') && init?.method === 'GET') {
+      if (url.endsWith('/api/ledgers/case-li/branches') && init?.method === 'GET') {
         return jsonResponse({
           ok: true,
           branches: [
@@ -241,7 +242,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
             { type: 'content_delta', text: '已起草初诊记录' },
             { type: 'done' },
           ],
-          { 'x-clinical-session-id': 'sess-li-1' },
+          { 'x-luoyin-session-id': 'sess-li-1' },
         );
       }
 
@@ -261,7 +262,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     expect(createdBranchName).toMatch(/^work\/draft-\d{8}-\d{6}-[0-9a-f]{4}$/);
     expect(sentChatBody).toEqual({
       message: '记录首诊主诉',
-      case_id: 'case-li',
+      ledger_id: 'case-li',
       branch: createdBranchName,
       session_id: undefined,
     });
@@ -353,7 +354,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
       if (url.endsWith('/api/provider/config')) {
         return jsonResponse(makeMockProviderConfig({ context_window_tokens: null }));
       }
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       if (url.endsWith('/api/sessions/compact')) {
         compactBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -393,54 +394,54 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
 
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: SAMPLE_CASES });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: SAMPLE_CASES });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
-      if (url.endsWith('/api/cases/case-zhang')) {
+      if (url.endsWith('/api/ledgers/case-zhang')) {
         return jsonResponse({
           ok: true,
-          case: { ...SAMPLE_CASES[0], main_files: [], main_history: [] },
+          ledger: { ...SAMPLE_CASES[0], main_files: [], main_history: [] },
         });
       }
       if (
         url.endsWith(
-          '/api/sessions?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
+          '/api/sessions?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
         )
       ) {
         return jsonResponse({ ok: true, sessions: ['sess-a', 'sess-b'] });
       }
       if (
         url.endsWith(
-          '/api/sessions/sess-a?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
+          '/api/sessions/sess-a?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
         ) ||
         url.endsWith(
-          '/api/sessions/sess-a/restore?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
+          '/api/sessions/sess-a/restore?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
         )
       ) {
         return jsonResponse({
           ok: true,
           session_id: 'sess-a',
           records: [
-            { type: 'user_msg', content: '线程A历史问题', timestamp: '2026-12-18T10:00:00Z' },
+            { type: 'user_message', content: '线程A历史问题', timestamp: '2026-12-18T10:00:00Z' },
           ],
-          parse_errors: 0,
+          skipped_corrupt_lines: 0,
         });
       }
       if (
         url.endsWith(
-          '/api/sessions/sess-b?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
+          '/api/sessions/sess-b?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
         ) ||
         url.endsWith(
-          '/api/sessions/sess-b/restore?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
+          '/api/sessions/sess-b/restore?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
         )
       ) {
         return jsonResponse({
           ok: true,
           session_id: 'sess-b',
           records: [
-            { type: 'user_msg', content: '历史B问题', timestamp: '2026-12-18T10:05:00Z' },
+            { type: 'user_message', content: '历史B问题', timestamp: '2026-12-18T10:05:00Z' },
             { type: 'assistant_turn', content: '历史B回答', timestamp: '2026-12-18T10:05:05Z' },
           ],
-          parse_errors: 0,
+          skipped_corrupt_lines: 0,
         });
       }
       if (url.endsWith('/api/chat')) {
@@ -458,7 +459,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
           status: 200,
           headers: {
             'Content-Type': 'text/event-stream',
-            'x-clinical-session-id': 'sess-a',
+            'x-luoyin-session-id': 'sess-a',
           },
         });
       }
@@ -488,14 +489,14 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
     expect(
       requestedUrls.some((u) =>
         u.endsWith(
-          '/api/sessions/sess-b?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
+          '/api/sessions/sess-b?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
         ),
       ),
     ).toBe(true);
     expect(
       requestedUrls.some((u) =>
         u.endsWith(
-          '/api/sessions/sess-b/restore?case_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
+          '/api/sessions/sess-b/restore?ledger_id=case-zhang&branch=work%2Fdraft-20261218-183000-a1b2',
         ),
       ),
     ).toBe(true);
@@ -525,7 +526,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       if (url.endsWith('/api/chat')) {
         chatCalled = true;
@@ -558,7 +559,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
       const url = String(input);
       if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
 
       if (url.endsWith('/api/sessions/compact')) {
@@ -637,7 +638,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
         const url = String(input);
         if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
         if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
-        if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+        if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
         if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
         return jsonResponse({ ok: false }, 404);
       });
@@ -667,7 +668,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
           makeMockProviderConfig({ provider: 'openai-chat', reasoning_effort: 'high' }),
         );
       }
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       if (url.endsWith('/api/chat')) {
         chatBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -686,16 +687,16 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
 
     const effortDialog = await screen.findByRole('dialog', { name: '调节思考强度' });
     const effortSlider = within(effortDialog).getByRole('slider', { name: '思考强度滑条' });
-    fireEvent.click(within(effortSlider).getByRole('button', { name: '关闭' }));
-    expect(effortSlider).toHaveAttribute('data-effort', 'off');
-    expect(effortTrigger).toHaveTextContent('思考 · 关');
+    fireEvent.click(within(effortSlider).getByRole('button', { name: '低' }));
+    expect(effortSlider).toHaveAttribute('data-effort', 'low');
+    expect(effortTrigger).toHaveTextContent('思考 · 低');
 
     const textarea = screen.getByLabelText('消息输入框');
     fireEvent.change(textarea, { target: { value: '简单回答即可' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     await waitFor(() => expect(chatBodies).toHaveLength(1));
-    expect(chatBodies[0]).toMatchObject({ reasoning_effort: 'off' });
+    expect(chatBodies[0]).toMatchObject({ reasoning_effort: 'low' });
   });
 
   it('switches saved provider profiles from the Composer model menu and guides missing-key profiles to settings', async () => {
@@ -804,7 +805,7 @@ describe('S5 Composer, ContextRing & Session Lifecycle', () => {
           400,
         );
       }
-      if (url.endsWith('/api/cases')) return jsonResponse({ ok: true, cases: [] });
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
       if (url.endsWith('/api/workspace/status')) {
         return jsonResponse({ ok: true, plugins: [], mcp_servers: [] });

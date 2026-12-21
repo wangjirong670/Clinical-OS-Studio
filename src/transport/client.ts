@@ -105,7 +105,7 @@ export async function requestJson<T>(path: string, options: RequestOptions = {})
   return (await response.json()) as T;
 }
 
-function isValidHealthPayload(data: unknown): data is HealthResponse {
+function hasValidCoreHealthBase(data: unknown): data is Record<string, unknown> {
   if (typeof data !== 'object' || data === null) return false;
   const obj = data as Record<string, unknown>;
   return (
@@ -113,16 +113,19 @@ function isValidHealthPayload(data: unknown): data is HealthResponse {
     typeof obj.provider === 'string' &&
     obj.provider.length > 0 &&
     typeof obj.model === 'string' &&
-    obj.model.length > 0 &&
-    typeof obj.base_url === 'string' &&
-    typeof obj.auto_compact_percent === 'number' &&
-    Array.isArray(obj.input_modalities)
+    obj.model.length > 0
   );
 }
 
+function isValidHealthPayload(data: unknown): data is HealthResponse {
+  if (!hasValidCoreHealthBase(data)) return false;
+  return typeof data.abi_version === 'string' && data.abi_version.trim().length > 0;
+}
+
 /**
- * Validates /api/health contract shape strictly; throws ApiError(code="contract_mismatch")
- * when core fields are missing or unexpected.
+ * Validates /api/health contract shape strictly for Clinical-OS v1.0.0+ (LuoYin kernel ABI).
+ * Throws ApiError(code="contract_mismatch") when abi_version is missing (legacy v0.6/v0.7 core)
+ * or required fields are malformed.
  */
 export async function checkHealth(baseUrlOverride?: string): Promise<HealthResponse> {
   const payload = await requestJson<unknown>('/api/health', {
@@ -130,11 +133,20 @@ export async function checkHealth(baseUrlOverride?: string): Promise<HealthRespo
     baseUrl: baseUrlOverride,
   });
 
+  if (hasValidCoreHealthBase(payload) && !isValidHealthPayload(payload)) {
+    throw new ApiError({
+      status: 200,
+      code: 'contract_mismatch',
+      error:
+        '检测到旧版 Clinical-OS 核心（/api/health 缺少 LuoYin abi_version），当前 Studio 要求 Clinical-OS v1.0.0+，请升级核心后再连接。',
+    });
+  }
+
   if (!isValidHealthPayload(payload)) {
     throw new ApiError({
       status: 200,
       code: 'contract_mismatch',
-      error: 'Incompatible clinical-os /api/health response schema',
+      error: 'Incompatible clinical-os /api/health response schema (requires Clinical-OS v1.0.0+)',
     });
   }
 

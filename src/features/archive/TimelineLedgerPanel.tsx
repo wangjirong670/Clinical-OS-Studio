@@ -9,11 +9,27 @@ import {
   GitCommitHorizontal,
   History,
   RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Badge } from '../../components/Badge';
 import { getPolicyConfig } from '../../config/policy';
-import { exportCaseMain, getBranchFiles, getCaseTimeline } from '../../transport/cases';
-import type { BranchFile, MainHistoryEntry, TimelineEntry } from '../../transport/types';
+import { deriveGateState } from '../../state/gate';
+import {
+  exportLedgerMain,
+  getBranchFiles,
+  getLedgerTimeline,
+  getVerifyNote,
+} from '../../transport/ledgers';
+import { ApiError } from '../../transport/client';
+import type {
+  BranchFile,
+  MainHistoryEntry,
+  TimelineEntry,
+  TimelineView,
+  VerifyReport,
+} from '../../transport/types';
+import { CheckResultCard } from '../review/VerifyReportPanel';
 import './archive.css';
 
 export interface TimelineLedgerPanelProps {
@@ -25,20 +41,44 @@ export interface TimelineLedgerPanelProps {
 
 type AuditViewMode = 'all' | 'effective';
 
+interface VerifyNoteState {
+  loading: boolean;
+  report?: VerifyReport | null;
+  error?: string | null;
+  missing?: boolean;
+}
+
 function shortOid(oid: string): string {
   return oid.length > 8 ? oid.slice(0, 8) : oid;
 }
 
 function formatKindLabel(kind: TimelineEntry['kind'] | string): string {
   switch (kind) {
-    case 'visit':
-      return '病程记录';
+    case 'entry':
+      return '常规诊疗';
     case 'estimate-change':
-      return '评估变更';
+      return '估计变更';
     case 'correction':
       return '红字冲正';
     default:
       return kind;
+  }
+}
+
+function formatEncounterValue(raw: string): string {
+  switch (raw) {
+    case 'outpatient':
+      return '门诊';
+    case 'follow-up':
+      return '随访复诊';
+    case 'inpatient':
+      return '住院';
+    case 'emergency':
+      return '急诊';
+    case 'consultation':
+      return '会诊';
+    default:
+      return raw;
   }
 }
 
@@ -47,26 +87,33 @@ function formatTimestamp(raw: string | null | undefined): string {
   return raw;
 }
 
-function compareOccurredAtAsc(a: TimelineEntry, b: TimelineEntry): number {
-  const ta = Date.parse(a.occurred_at);
-  const tb = Date.parse(b.occurred_at);
+function compareTimestampAsc(
+  a: TimelineEntry,
+  b: TimelineEntry,
+  field: 'occurred_at' | 'confirmed_at',
+): number {
+  const va = (field === 'confirmed_at' ? a.confirmed_at || a.occurred_at : a.occurred_at) ?? '';
+  const vb = (field === 'confirmed_at' ? b.confirmed_at || b.occurred_at : b.occurred_at) ?? '';
+  const ta = Date.parse(va);
+  const tb = Date.parse(vb);
   const aValid = Number.isFinite(ta);
   const bValid = Number.isFinite(tb);
   if (aValid && bValid && ta !== tb) {
     return ta - tb;
   }
-  const cmp = a.occurred_at.localeCompare(b.occurred_at);
+  const cmp = va.localeCompare(vb);
   if (cmp !== 0) return cmp;
   return a.commit_oid.localeCompare(b.commit_oid);
 }
 
-function applyExportHeader(markdown: string, caseId: string, exportedAt: string): string {
+function applyExportHeader(markdown: string, ledgerId: string, exportedAt: string): string {
   const template = getPolicyConfig().exportHeaderTemplate;
   if (!template || template.trim().length === 0) {
     return markdown;
   }
   const header = template
-    .replaceAll('{{case_id}}', caseId)
+    .replaceAll('{{ledger_id}}', ledgerId)
+    .replaceAll('{{case_id}}', ledgerId)
     .replaceAll('{{exported_at}}', exportedAt);
   return `${header.trimEnd()}\n\n${markdown}`;
 }
@@ -90,11 +137,15 @@ export function TimelineLedgerPanel({
   onOpenMergeCorrection,
   baseUrl,
 }: TimelineLedgerPanelProps) {
-  const [entries, setEntries] = useState<TimelineEntry[]>([]);
+  const [eventEntries, setEventEntries] = useState<TimelineEntry[]>([]);
+  const [postingEntries, setPostingEntries] = useState<TimelineEntry[]>([]);
+  const [axisMode, setAxisMode] = useState<TimelineView>('event');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<AuditViewMode>('all');
   const [highlightedOid, setHighlightedOid] = useState<string | null>(null);
+  const [noteStates, setNoteStates] = useState<Record<string, VerifyNoteState>>({});
+  const [openNotes, setOpenNotes] = useState<Record<string, boolean>>({});
 
   const [exporting, setExporting] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -121,7 +172,8 @@ export function TimelineLedgerPanel({
 
   const loadTimeline = useCallback(async () => {
     if (!caseId) {
-      setEntries([]);
+      setEventEntries([]);
+      setPostingEntries([]);
       setError(null);
       return;
     }
@@ -129,10 +181,24 @@ export function TimelineLedgerPanel({
     setLoading(true);
     setError(null);
     try {
-      const res = await getCaseTimeline(caseId, baseUrl);
+      const res = await getLedgerTimeline(caseId, baseUrl);
       if (seq !== reqSeqRef.current) return;
-      const sorted = [...res.entries].sort(compareOccurredAtAsc);
-      setEntries(sorted);
+      const raw = res as unknown as {
+        event_timeline?: TimelineEntry[];
+        posting_timeline?: TimelineEntry[];
+        entries?: TimelineEntry[];
+      };
+      const rawEvent = Array.isArray(raw.event_timeline)
+        ? raw.event_timeline
+        : Array.isArray(raw.entries)
+          ? raw.entries
+          : [];
+      const rawPosting = Array.isArray(raw.posting_timeline)
+        ? raw.posting_timeline
+        : [...rawEvent].sort((a, b) => compareTimestampAsc(a, b, 'confirmed_at'));
+
+      setEventEntries([...rawEvent].sort((a, b) => compareTimestampAsc(a, b, 'occurred_at')));
+      setPostingEntries(rawPosting);
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
       setError(err instanceof Error ? err.message : '加载时间线失败');
@@ -142,6 +208,53 @@ export function TimelineLedgerPanel({
       }
     }
   }, [baseUrl, caseId]);
+
+  const entries = axisMode === 'posting' ? postingEntries : eventEntries;
+
+  const handleToggleVerifyNote = useCallback(
+    async (commitOid: string) => {
+      if (!caseId) return;
+      const nextOpen = !openNotes[commitOid];
+      setOpenNotes((prev) => ({ ...prev, [commitOid]: nextOpen }));
+      if (!nextOpen) return;
+
+      const existing = noteStates[commitOid];
+      if (existing && (existing.loading || existing.report || existing.missing)) {
+        return;
+      }
+
+      setNoteStates((prev) => ({
+        ...prev,
+        [commitOid]: { loading: true, report: null, error: null, missing: false },
+      }));
+
+      try {
+        const res = await getVerifyNote(caseId, commitOid, baseUrl);
+        setNoteStates((prev) => ({
+          ...prev,
+          [commitOid]: { loading: false, report: res.report, error: null, missing: false },
+        }));
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 404 || err.code === 'verify_note_not_found')) {
+          setNoteStates((prev) => ({
+            ...prev,
+            [commitOid]: { loading: false, report: null, error: null, missing: true },
+          }));
+        } else {
+          setNoteStates((prev) => ({
+            ...prev,
+            [commitOid]: {
+              loading: false,
+              report: null,
+              error: err instanceof Error ? err.message : '读取验真报告失败',
+              missing: false,
+            },
+          }));
+        }
+      }
+    },
+    [baseUrl, caseId, noteStates, openNotes],
+  );
 
   const loadMainFiles = useCallback(async () => {
     if (!caseId) {
@@ -176,6 +289,8 @@ export function TimelineLedgerPanel({
     setExportError(null);
     setMainFiles([]);
     setSelectedMainPath(null);
+    setNoteStates({});
+    setOpenNotes({});
     void loadTimeline();
   }, [loadTimeline]);
 
@@ -223,10 +338,10 @@ export function TimelineLedgerPanel({
     setExportNotice(null);
     setExportError(null);
     try {
-      const res = await exportCaseMain(caseId, baseUrl);
+      const res = await exportLedgerMain(caseId, baseUrl);
       const exportedAt = new Date().toISOString();
-      const finalMarkdown = applyExportHeader(res.markdown, res.case_id, exportedAt);
-      const filename = res.filename || `${res.case_id}-main.md`;
+      const finalMarkdown = applyExportHeader(res.markdown, res.ledger_id, exportedAt);
+      const filename = res.filename || `${res.ledger_id}-main.md`;
       triggerMarkdownDownload(filename, finalMarkdown);
       setExportNotice(`已导出 ${res.file_count} 个正式病历文件`);
     } catch (err) {
@@ -253,24 +368,45 @@ export function TimelineLedgerPanel({
 
   return (
     <div className="archive-panel">
-      <div className="archive-toolbar">
-        <div className="archive-segmented" role="group" aria-label="时间线视图切换">
-          <button
-            type="button"
-            className="archive-segmented-btn"
-            aria-pressed={viewMode === 'all'}
-            onClick={() => setViewMode('all')}
-          >
-            全量审计
-          </button>
-          <button
-            type="button"
-            className="archive-segmented-btn"
-            aria-pressed={viewMode === 'effective'}
-            onClick={() => setViewMode('effective')}
-          >
-            仅当前有效
-          </button>
+      <div className="archive-toolbar flex-wrap gap-y-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="archive-segmented" role="group" aria-label="时间线视图切换">
+            <button
+              type="button"
+              className="archive-segmented-btn"
+              aria-pressed={viewMode === 'all'}
+              onClick={() => setViewMode('all')}
+            >
+              全量审计
+            </button>
+            <button
+              type="button"
+              className="archive-segmented-btn"
+              aria-pressed={viewMode === 'effective'}
+              onClick={() => setViewMode('effective')}
+            >
+              仅当前有效
+            </button>
+          </div>
+
+          <div className="archive-segmented" role="group" aria-label="双轴时间排序切换">
+            <button
+              type="button"
+              className="archive-segmented-btn"
+              aria-pressed={axisMode === 'event'}
+              onClick={() => setAxisMode('event')}
+            >
+              按发生时间
+            </button>
+            <button
+              type="button"
+              className="archive-segmented-btn"
+              aria-pressed={axisMode === 'posting'}
+              onClick={() => setAxisMode('posting')}
+            >
+              按过账时间
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -357,7 +493,13 @@ export function TimelineLedgerPanel({
           {visibleEntries.map((entry) => {
             const history = historyMap.get(entry.commit_oid);
             const trailers = history?.trailers;
-            const confirmedAt = trailers?.confirmed_at ?? null;
+            const confirmedAt = entry.confirmed_at ?? trailers?.confirmed_at ?? null;
+            const confirmedBy = entry.confirmed_by ?? trailers?.confirmed_by ?? null;
+            const verifiedSummary = entry.verified_summary ?? trailers?.verified_summary ?? null;
+            const extraTrailers = entry.extra_trailers ?? trailers?.extra_trailers ?? [];
+            const encounterTuple = extraTrailers.find(([k]) => k === 'X-Clinical-Encounter');
+            const noteState = noteStates[entry.commit_oid];
+            const noteOpen = Boolean(openNotes[entry.commit_oid]);
             const isSuperseded = !entry.effective;
             const isCorrection = entry.kind === 'correction';
             const isHighlighted = highlightedOid === entry.commit_oid;
@@ -397,6 +539,11 @@ export function TimelineLedgerPanel({
                         >
                           {formatKindLabel(entry.kind)}
                         </span>
+                        {encounterTuple?.[1] && (
+                          <span className="archive-tag">
+                            {formatEncounterValue(encounterTuple[1])}
+                          </span>
+                        )}
                         {isSuperseded && (
                           <span className="archive-tag archive-tag-correction">已被冲正</span>
                         )}
@@ -458,7 +605,72 @@ export function TimelineLedgerPanel({
                     </div>
                   )}
 
-                  {/* Audit voucher collapsed by default */}
+                  {/* Audit voucher collapsed by default + on-demand refs/notes/verify viewer */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      className="archive-link-btn"
+                      aria-expanded={noteOpen}
+                      onClick={() => void handleToggleVerifyNote(entry.commit_oid)}
+                    >
+                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                      <span>{noteOpen ? '收起验真报告' : '查看验真报告'}</span>
+                    </button>
+                  </div>
+
+                  {noteOpen && (
+                    <div
+                      data-testid={`verify-note-${entry.commit_oid}`}
+                      className="space-y-2 rounded-md border p-2.5 text-[11px]"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                      }}
+                    >
+                      {noteState?.loading && (
+                        <p className="archive-muted">正在读取 refs/notes/verify 验真报告…</p>
+                      )}
+                      {noteState?.error && (
+                        <p role="alert" style={{ color: 'var(--color-fail)' }}>
+                          {noteState.error}
+                        </p>
+                      )}
+                      {noteState?.missing && (
+                        <p className="archive-muted">
+                          该提交未附带独立的 refs/notes/verify 验真报告。
+                        </p>
+                      )}
+                      {noteState?.report && (() => {
+                        const report = noteState.report;
+                        const gate = deriveGateState(report);
+                        return (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <Badge state={gate.state} />
+                                <span className="tabular-nums archive-muted">
+                                  PASS {report.pass_count} · UNVERIFIED {report.unverified_count} · FAIL {report.fail_count}
+                                </span>
+                              </div>
+                              <span className="archive-mono archive-muted">
+                                {report.report_sha256.slice(0, 12)}
+                              </span>
+                            </div>
+                            {report.results.length === 0 ? (
+                              <p className="archive-muted">无机器校验项（纯临床记录）。</p>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {report.results.map((item) => (
+                                  <CheckResultCard key={item.spec_id} item={item} />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+
                   <details className="pt-1">
                     <summary className="cursor-pointer select-none text-[11px] archive-muted hover:text-[var(--ink-primary)]">
                       审计凭证
@@ -479,18 +691,24 @@ export function TimelineLedgerPanel({
                             <dd className="break-all">{trailers.verified_report_sha256}</dd>
                           </>
                         )}
-                        {trailers?.confirmed_by && (
+                        {confirmedBy && (
                           <>
                             <dt className="archive-meta-label">Confirmed-By</dt>
-                            <dd>{trailers.confirmed_by}</dd>
+                            <dd>{confirmedBy}</dd>
                           </>
                         )}
-                        {trailers?.verified_summary && (
+                        {verifiedSummary && (
                           <>
                             <dt className="archive-meta-label">Verified-Summary</dt>
-                            <dd>{trailers.verified_summary}</dd>
+                            <dd>{verifiedSummary}</dd>
                           </>
                         )}
+                        {extraTrailers.map(([k, v], idx) => (
+                          <div key={`${k}-${idx}`} className="contents">
+                            <dt className="archive-meta-label">{k}</dt>
+                            <dd className="break-all">{v}</dd>
+                          </div>
+                        ))}
                         {trailers?.session_ref && (
                           <>
                             <dt className="archive-meta-label">Session-Ref</dt>

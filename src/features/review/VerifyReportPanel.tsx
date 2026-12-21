@@ -31,7 +31,7 @@ function extractAnchorLine(item: CheckResult): number | undefined {
   return undefined;
 }
 
-function formatCheckKindLabel(kind: string): string {
+export function formatCheckKindLabel(kind: string, checker?: string, detail?: string): string {
   switch (kind) {
     case 'verify_quote':
       return '原文引文校验';
@@ -39,6 +39,19 @@ function formatCheckKindLabel(kind: string): string {
       return '临床算式校验';
     case 'date_diff':
       return '时间窗校验';
+    case 'custom': {
+      const hint = `${checker ?? ''} ${detail ?? ''}`.toLowerCase();
+      if (
+        hint.includes('clinical_dose_unit') ||
+        hint.includes('weight_dose') ||
+        hint.includes('unit_convert') ||
+        hint.includes('剂量') ||
+        hint.includes('单位')
+      ) {
+        return '临床剂量与单位核对';
+      }
+      return checker ? `专项核对（${checker}）` : '临床专项核对';
+    }
     default:
       return kind;
   }
@@ -98,7 +111,7 @@ function ContextExcerptBlock({
   );
 }
 
-function CheckResultCard({
+export function CheckResultCard({
   item,
   onInspectSource,
 }: {
@@ -140,7 +153,7 @@ function CheckResultCard({
             {statusLabel}
           </span>
           <span style={{ color: 'var(--ink-secondary)' }}>
-            {formatCheckKindLabel(item.kind)}
+            {formatCheckKindLabel(item.kind, item.checker, item.detail)}
           </span>
         </div>
 

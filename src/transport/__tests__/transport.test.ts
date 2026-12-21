@@ -2,12 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, checkHealth } from '../client';
 import {
   deleteBranch,
-  exportCaseMain,
+  exportLedgerMain,
+  getBranchDiff,
   getBranchFiles,
-  getCaseTimeline,
+  getLedgerTimeline,
+  getVerifyNote,
   mergeBranch,
   previewBranch,
-} from '../cases';
+  saveBranchProposal,
+} from '../ledgers';
 import {
   addSourceMount,
   getSourceContext,
@@ -17,12 +20,12 @@ import {
 import {
   activateProviderProfile,
   deleteProviderProfile,
-  getClinicianInstructions,
   getDoctorReport,
+  getOperatorInstructions,
   listProviderProfiles,
   probeProviderModels,
   reloadMcp,
-  updateClinicianInstructions,
+  updateOperatorInstructions,
   updateProviderConfig,
   upsertProviderProfile,
 } from '../system';
@@ -65,18 +68,19 @@ afterEach(() => {
 });
 
 describe('transport client & checkHealth', () => {
-  it('accepts valid /api/health payload and rejects missing required fields', async () => {
+  it('accepts valid v1.0.0 /api/health payload and rejects legacy core missing abi_version', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
 
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           ok: true,
+          abi_version: '0.1.0',
           provider: 'mock',
           model: 'mock',
-          base_url: 'https://api.deepseek.com/v1',
-          auto_compact_percent: 80,
-          input_modalities: [],
+          mcp_enabled: true,
+          data_dir_configured: true,
+          source_dir_configured: false,
         }),
         { status: 200 },
       ),
@@ -84,6 +88,27 @@ describe('transport client & checkHealth', () => {
 
     const valid = await checkHealth(BASE);
     expect(valid.provider).toBe('mock');
+    expect(valid.abi_version).toBe('0.1.0');
+
+    // Legacy v0.6/v0.7 health without abi_version should reject with upgrade prompt
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          provider: 'mock',
+          model: 'mock',
+          base_url: 'http://127.0.0.1:3000',
+          auto_compact_percent: 80,
+          input_modalities: [],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    await expect(checkHealth(BASE)).rejects.toMatchObject({
+      name: 'ApiError',
+      code: 'contract_mismatch',
+    });
 
     fetchMock.mockResolvedValueOnce(
       new Response(
@@ -118,7 +143,7 @@ describe('SSE streamChat', () => {
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       makeStreamResponse([part1, part2, part3], {
-        'x-clinical-session-id': 'sess-utf8-1',
+        'x-luoyin-session-id': 'sess-utf8-1',
       }),
     );
 
@@ -301,12 +326,12 @@ describe('SSE streamChat', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
-    const resetRes = await resetSession({ case_id: 'c1', branch: 'work/b1' }, BASE);
+    const resetRes = await resetSession({ ledger_id: 'c1', branch: 'work/b1' }, BASE);
     expect(resetRes.ok).toBe(true);
   });
 });
 
-describe('cases, branches encoding & 422/428 merge errors', () => {
+describe('ledgers, branches encoding & 403/422/428 merge errors', () => {
   const sampleReport: VerifyReport = {
     branch_head: 'abc123',
     generated_at: '2026-12-18T10:00:00Z',
@@ -340,23 +365,44 @@ describe('cases, branches encoding & 422/428 merge errors', () => {
       ),
     );
 
-    await getBranchFiles('case-1', 'work/draft-1', BASE);
+    await getBranchFiles('ledger-1', 'work/draft-1', BASE);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      `${BASE}/api/cases/case-1/branches/work%2Fdraft-1/files`,
+      `${BASE}/api/ledgers/ledger-1/branches/work%2Fdraft-1/files`,
     );
 
-    await previewBranch('case-1', 'work/draft-1', true, BASE);
+    await previewBranch('ledger-1', 'work/draft-1', true, BASE);
     expect(fetchMock.mock.calls[1]?.[0]).toBe(
-      `${BASE}/api/cases/case-1/branches/work%2Fdraft-1/preview`,
+      `${BASE}/api/ledgers/ledger-1/branches/work%2Fdraft-1/preview`,
     );
 
-    await deleteBranch('case-1', 'work/draft-1', BASE);
+    await getBranchDiff('ledger-1', 'work/draft-1', BASE);
     expect(fetchMock.mock.calls[2]?.[0]).toBe(
-      `${BASE}/api/cases/case-1/branches/work%2Fdraft-1`,
+      `${BASE}/api/ledgers/ledger-1/branches/work%2Fdraft-1/diff`,
+    );
+
+    await saveBranchProposal(
+      'ledger-1',
+      'work/draft-1',
+      {
+        kind: 'entry',
+        occurred_at: '2026-12-21T10:00:00Z',
+        summary: 'Draft proposal',
+        claims: [],
+      },
+      BASE,
+    );
+    expect(fetchMock.mock.calls[3]?.[0]).toBe(
+      `${BASE}/api/ledgers/ledger-1/branches/work%2Fdraft-1/proposal`,
+    );
+    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('PUT');
+
+    await deleteBranch('ledger-1', 'work/draft-1', BASE);
+    expect(fetchMock.mock.calls[4]?.[0]).toBe(
+      `${BASE}/api/ledgers/ledger-1/branches/work%2Fdraft-1`,
     );
   });
 
-  it('preserves 422 and 428 ApiError with VerifyReport on mergeBranch', async () => {
+  it('preserves 403, 422, and 428 ApiError on mergeBranch', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
 
     fetchMock.mockResolvedValueOnce(
@@ -373,14 +419,15 @@ describe('cases, branches encoding & 422/428 merge errors', () => {
 
     try {
       await mergeBranch(
-        'case-1',
+        'ledger-1',
         'work/draft-1',
         {
           expected_branch_head: 'abc123',
           expected_main_head: 'main000',
-          kind: 'visit',
+          kind: 'entry',
           occurred_at: '2026-12-18T10:00:00Z',
           subject: 'Follow-up',
+          extra_trailers: [['X-Clinical-Encounter', 'outpatient']],
         },
         BASE,
       );
@@ -414,12 +461,12 @@ describe('cases, branches encoding & 422/428 merge errors', () => {
 
     await expect(
       mergeBranch(
-        'case-1',
+        'ledger-1',
         'work/draft-1',
         {
           expected_branch_head: 'abc123',
           expected_main_head: 'main000',
-          kind: 'visit',
+          kind: 'entry',
           occurred_at: '2026-12-18T10:00:00Z',
           subject: 'Follow-up',
         },
@@ -430,16 +477,46 @@ describe('cases, branches encoding & 422/428 merge errors', () => {
       code: 'unverified_requires_ack',
       report: unverifiedReport,
     });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: false,
+          code: 'policy_denied',
+          error: '红字冲正必须填写客观冲正依据',
+        }),
+        { status: 403 },
+      ),
+    );
+
+    await expect(
+      mergeBranch(
+        'ledger-1',
+        'work/draft-1',
+        {
+          expected_branch_head: 'abc123',
+          expected_main_head: 'main000',
+          kind: 'correction',
+          corrects_commit: 'main000',
+          occurred_at: '2026-12-18T10:00:00Z',
+          subject: 'Fix record',
+        },
+        BASE,
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: 'policy_denied',
+    });
   });
 });
 
 describe('sessions scope query params', () => {
-  it('attaches ?case_id=&branch= on listSessions, getSession, and restoreSession', async () => {
+  it('attaches ?ledger_id=&branch= on listSessions, getSession, and restoreSession', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     fetchMock.mockImplementation(() =>
       Promise.resolve(
         new Response(
-          JSON.stringify({ ok: true, sessions: [], session_id: 's1', records: [], parse_errors: 0 }),
+          JSON.stringify({ ok: true, sessions: [], session_id: 's1', records: [], skipped_corrupt_lines: 0 }),
           { status: 200 },
         ),
       ),
@@ -448,19 +525,19 @@ describe('sessions scope query params', () => {
     await listSessions(undefined, BASE);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/sessions`);
 
-    await listSessions({ case_id: 'c1', branch: 'work/b1' }, BASE);
+    await listSessions({ ledger_id: 'c1', branch: 'work/b1' }, BASE);
     expect(fetchMock.mock.calls[1]?.[0]).toBe(
-      `${BASE}/api/sessions?case_id=c1&branch=work%2Fb1`,
+      `${BASE}/api/sessions?ledger_id=c1&branch=work%2Fb1`,
     );
 
-    await getSession('sess-1', { case_id: 'c1', branch: 'work/b1' }, BASE);
+    await getSession('sess-1', { ledger_id: 'c1', branch: 'work/b1' }, BASE);
     expect(fetchMock.mock.calls[2]?.[0]).toBe(
-      `${BASE}/api/sessions/sess-1?case_id=c1&branch=work%2Fb1`,
+      `${BASE}/api/sessions/sess-1?ledger_id=c1&branch=work%2Fb1`,
     );
 
-    await restoreSession('sess-1', { case_id: 'c1', branch: 'work/b1' }, BASE);
+    await restoreSession('sess-1', { ledger_id: 'c1', branch: 'work/b1' }, BASE);
     expect(fetchMock.mock.calls[3]?.[0]).toBe(
-      `${BASE}/api/sessions/sess-1/restore?case_id=c1&branch=work%2Fb1`,
+      `${BASE}/api/sessions/sess-1/restore?ledger_id=c1&branch=work%2Fb1`,
     );
   });
 });
@@ -496,19 +573,20 @@ describe('attachments query construction', () => {
 });
 
 describe('M2 archive, source mount & system REST clients', () => {
-  it('calls timeline and export endpoints accurately', async () => {
+  it('calls timeline, verify notes, and export endpoints accurately', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           ok: true,
-          case_id: 'case-1',
-          entries: [
+          ledger_id: 'ledger-1',
+          event_timeline: [
             {
               commit_oid: 'aaa111',
               subject: '初诊记录',
-              kind: 'visit',
+              kind: 'entry',
               occurred_at: '2026-12-01T09:00:00Z',
+              confirmed_at: '2026-12-01T09:05:00Z',
               effective: false,
               corrected_by: ['bbb222'],
               corrects_commit: null,
@@ -518,6 +596,29 @@ describe('M2 archive, source mount & system REST clients', () => {
               subject: '更正诊断',
               kind: 'correction',
               occurred_at: '2026-12-02T09:00:00Z',
+              confirmed_at: '2026-12-02T09:05:00Z',
+              effective: true,
+              corrected_by: [],
+              corrects_commit: 'aaa111',
+            },
+          ],
+          posting_timeline: [
+            {
+              commit_oid: 'aaa111',
+              subject: '初诊记录',
+              kind: 'entry',
+              occurred_at: '2026-12-01T09:00:00Z',
+              confirmed_at: '2026-12-01T09:05:00Z',
+              effective: false,
+              corrected_by: ['bbb222'],
+              corrects_commit: null,
+            },
+            {
+              commit_oid: 'bbb222',
+              subject: '更正诊断',
+              kind: 'correction',
+              occurred_at: '2026-12-02T09:00:00Z',
+              confirmed_at: '2026-12-02T09:05:00Z',
               effective: true,
               corrected_by: [],
               corrects_commit: 'aaa111',
@@ -527,27 +628,52 @@ describe('M2 archive, source mount & system REST clients', () => {
         { status: 200 },
       ),
     );
-    const timeline = await getCaseTimeline('case-1', BASE);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/cases/case-1/timeline`);
-    expect(timeline.entries[0]?.corrected_by).toEqual(['bbb222']);
-    expect(timeline.entries[1]?.corrects_commit).toBe('aaa111');
+    const timeline = await getLedgerTimeline('ledger-1', BASE);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/ledgers/ledger-1/timeline`);
+    expect(timeline.event_timeline[0]?.corrected_by).toEqual(['bbb222']);
+    expect(timeline.event_timeline[1]?.corrects_commit).toBe('aaa111');
 
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           ok: true,
-          case_id: 'case-1',
+          commit_oid: 'aaa111',
+          report: {
+            branch_head: 'bh1',
+            generated_at: '2026-12-01T09:05:00Z',
+            check_specs: [],
+            results: [],
+            pass_count: 0,
+            unverified_count: 0,
+            fail_count: 0,
+            overall_status: 'UNVERIFIED',
+            claims_stale: false,
+            report_sha256: 'note-sha',
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const note = await getVerifyNote('ledger-1', 'aaa111', BASE);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/ledgers/ledger-1/notes/aaa111`);
+    expect(note.report.report_sha256).toBe('note-sha');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          ledger_id: 'ledger-1',
           file_count: 2,
-          filename: 'case-1-main.md',
+          filename: 'ledger-1-main.md',
           markdown: '# 正式病历\n',
         }),
         { status: 200 },
       ),
     );
-    const exported = await exportCaseMain('case-1', BASE);
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/cases/case-1/export`);
+    const exported = await exportLedgerMain('ledger-1', BASE);
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(`${BASE}/api/ledgers/ledger-1/export`);
     expect(exported.file_count).toBe(2);
-    expect(exported.filename).toBe('case-1-main.md');
+    expect(exported.filename).toBe('ledger-1-main.md');
   });
 
   it('calls source context and mount management endpoints with real overview schema', async () => {
@@ -701,21 +827,23 @@ describe('M2 archive, source mount & system REST clients', () => {
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
+          ok: true,
+          enabled: true,
+          filename: 'CLINICIAN.md',
           path: '/data/CLINICIAN.md',
           exists: true,
           content: '# 偏好',
-          clinician_instructions_loaded: true,
-          clinician_instructions_snapshot_taken: false,
+          snapshot_taken: false,
         }),
         { status: 200 },
       ),
     );
-    const clinician = await getClinicianInstructions(
-      { caseId: 'c1', branch: 'work/b1', sessionId: 's1' },
+    const clinician = await getOperatorInstructions(
+      { ledgerId: 'c1', branch: 'work/b1', sessionId: 's1' },
       BASE,
     );
     expect(fetchMock.mock.calls[2]?.[0]).toBe(
-      `${BASE}/api/clinician?case_id=c1&branch=work%2Fb1&session_id=s1`,
+      `${BASE}/api/operator?ledger_id=c1&branch=work%2Fb1&session_id=s1`,
     );
     expect(clinician.content).toBe('# 偏好');
 
@@ -732,8 +860,8 @@ describe('M2 archive, source mount & system REST clients', () => {
         { status: 200 },
       ),
     );
-    const saved = await updateClinicianInstructions('# 新偏好', BASE);
-    expect(fetchMock.mock.calls[3]?.[0]).toBe(`${BASE}/api/clinician`);
+    const saved = await updateOperatorInstructions('# 新偏好', BASE);
+    expect(fetchMock.mock.calls[3]?.[0]).toBe(`${BASE}/api/operator`);
     expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('PUT');
     expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({
       content: '# 新偏好',
@@ -743,37 +871,48 @@ describe('M2 archive, source mount & system REST clients', () => {
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
+          ok: true,
+          distro: 'Clinical-OS',
+          distro_version: '1.0.0',
+          kernel_abi_version: '0.1.0',
           provider: {
-            provider: 'mock',
-            model: 'mock',
-            base_url: 'http://127.0.0.1:3000',
-            config_source: 'Explicit',
-            has_api_key: true,
-            api_key_source: 'mock',
+            config: {
+              kind: 'mock',
+              model: 'mock',
+              has_api_key: false,
+              is_active: true,
+            },
             probe: { reachable: true, models: [] },
           },
-          sources: { primary: null, saved_mounts: [], plugin_mounts: [] },
-          plugins: { plugin_count: 0, skill_count: 0, diagnostics: [] },
+          sources: { primary_root: null, saved_mounts: [], plugin_mounts: [] },
+          plugins: { plugins: [], diagnostics: [], mcp_enabled: true, mcp_tool_count: 0, mcp_warnings: [] },
           clinician: {
+            ok: true,
+            enabled: true,
+            filename: 'CLINICIAN.md',
             path: null,
             exists: false,
-            clinician_instructions_loaded: false,
-            clinician_instructions_snapshot_taken: false,
+            content: '',
+            snapshot_taken: false,
           },
-          cases: { cases: [] },
+          ledgers: { data_dir_configured: true, ledgers: [] },
         }),
         { status: 200 },
       ),
     );
-    const doctor = await getDoctorReport({ caseId: 'c1' }, BASE);
-    expect(fetchMock.mock.calls[4]?.[0]).toBe(`${BASE}/api/doctor?case_id=c1`);
+    const doctor = await getDoctorReport({ ledgerId: 'c1' }, BASE);
+    expect(fetchMock.mock.calls[4]?.[0]).toBe(`${BASE}/api/doctor?ledger_id=c1`);
     expect(doctor.provider.provider).toBe('mock');
+    expect(doctor.distro_version).toBe('1.0.0');
+    expect(doctor.ledgers.ledgers).toEqual([]);
 
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           ok: true,
-          mcp: { initialized: true, servers: [], diagnostics: [] },
+          mcp_enabled: true,
+          mcp_tool_count: 0,
+          warnings: [],
         }),
         { status: 200 },
       ),

@@ -488,7 +488,7 @@ export function AppShell() {
             caseName={isCaseContext ? ws.activeCaseDetail!.name : null}
             activeBranch={ws.activeBranch}
             sessionId={activeThread.sessionId}
-            mainFilesCount={ws.activeCaseDetail?.main_files.length ?? 0}
+            mainFilesCount={ws.activeCaseDetail?.main_files?.length ?? 0}
             mainHistoryCount={ws.activeCaseDetail?.main_history.length ?? 0}
             onOpenReview={
               isCaseContext
@@ -508,7 +508,7 @@ export function AppShell() {
             activeCaseId={ws.activeCaseId}
             activeBranch={ws.activeBranch}
             provider={ws.health?.provider}
-            inputModalities={ws.health?.input_modalities}
+            inputModalities={ws.providerConfig?.input_modalities ?? ws.health?.input_modalities}
             modelName={ws.health?.model_display_name || ws.health?.model}
             contextWindowTokens={
               ws.providerConfig?.context_window_tokens ?? ws.health?.context_window_tokens

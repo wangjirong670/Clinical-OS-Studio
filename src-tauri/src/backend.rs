@@ -9,17 +9,17 @@ use std::time::Duration;
 use std::os::windows::process::CommandExt;
 
 const BIN_NAME: &str = if cfg!(windows) { "clinical-os.exe" } else { "clinical-os" };
-const LISTENING_PREFIX: &str = "Clinical-OS listening on ";
+const LISTENING_PREFIX_LOWER: &str = "clinical-os listening on ";
 const START_TIMEOUT: Duration = Duration::from_secs(10);
-const NOT_FOUND_MSG: &str = "未在本机找到 clinical-os 可执行文件，请先安装或切换到远程服务地址。";
+const NOT_FOUND_MSG: &str = "未在本机找到 clinical-os 可执行文件，请先安装 Clinical-OS v1.0.0+ 或切换到远程服务地址。";
 const CORE_RELEASE_BASE_URL: &str =
-    "https://github.com/wangjirong670/Clinical-OS/releases/download/v0.7.0";
+    "https://github.com/wangjirong670/Clinical-OS/releases/download/v1.0.0";
 
 fn core_archive_name() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => Some("clinical-os-v0.7.0-windows-x86_64.zip"),
-        ("linux", "x86_64") => Some("clinical-os-v0.7.0-linux-x86_64.tar.gz"),
-        ("macos", "aarch64") => Some("clinical-os-v0.7.0-darwin-aarch64.tar.gz"),
+        ("windows", "x86_64") => Some("clinical-os-v1.0.0-windows-x86_64.zip"),
+        ("linux", "x86_64") => Some("clinical-os-v1.0.0-linux-x86_64.tar.gz"),
+        ("macos", "aarch64") => Some("clinical-os-v1.0.0-darwin-aarch64.tar.gz"),
         _ => None,
     }
 }
@@ -132,8 +132,9 @@ impl ManagedBackendStatus {
 }
 
 pub fn parse_listening_url(line: &str) -> Option<String> {
-    let idx = line.find(LISTENING_PREFIX)?;
-    let raw = line[idx + LISTENING_PREFIX.len()..].trim().trim_end_matches('/');
+    let lower = line.to_ascii_lowercase();
+    let idx = lower.find(LISTENING_PREFIX_LOWER)?;
+    let raw = line[idx + LISTENING_PREFIX_LOWER.len()..].trim().trim_end_matches('/');
     let port_str = raw.strip_prefix("http://127.0.0.1:")?;
     if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -397,6 +398,10 @@ mod tests {
     #[test]
     fn parses_standard_listening_url() {
         assert_eq!(
+            parse_listening_url("clinical-os listening on http://127.0.0.1:6156\n"),
+            Some("http://127.0.0.1:6156".to_string())
+        );
+        assert_eq!(
             parse_listening_url("Clinical-OS listening on http://127.0.0.1:6156\n"),
             Some("http://127.0.0.1:6156".to_string())
         );
@@ -440,7 +445,7 @@ mod tests {
     #[test]
     fn parses_sha256_from_certutil_and_sha256sum_outputs() {
         let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        assert_eq!(parse_sha256_hex(&format!("{hex}  clinical-os-v0.7.0.zip\n")), Some(hex.to_string()));
+        assert_eq!(parse_sha256_hex(&format!("{hex}  clinical-os-v1.0.0.zip\n")), Some(hex.to_string()));
         assert_eq!(
             parse_sha256_hex(&format!("SHA256 hash of file:\r\n{}\r\nCertUtil: -hashfile command completed successfully.\r\n", hex.to_ascii_uppercase())),
             Some(hex.to_string())
