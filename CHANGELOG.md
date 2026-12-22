@@ -4,6 +4,18 @@ All notable changes to **Clinical-OS Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-22
+
+> **`Clinical-OS v1.1.0` (`LuoYin v0.1.3`) Alignment & Daily Clinical Productivity**: Pins the desktop auto-downloader to `Clinical-OS v1.1.0` (with `clinical_formulas` BMI/BSA/CrCl/eGFR evaluator and `LuoYin v0.1.3`), and adds one-click HIS summary copy, session-wide Prompt Cache telemetry, and independent compaction helper model selection.
+
+### Added
+- **One-Click HIS Clinical Summary Copy (`TimelineLedgerPanel.tsx`)**: Added deterministic `formatTimelineEntryForHis` and a **Copy Summary** button on every sealed timeline record (carrying posting kind, encounter label, business/posting timestamps, verifier summary, and commit anchor) for zero-friction paste into external HIS/EMR notes.
+- **Cumulative Session Token & Prompt Cache Telemetry (`src/state/usage.ts`, `ContextRing.tsx`, `Composer.tsx`)**: Added `aggregateSessionUsage` (handling both OpenAI inclusive and Anthropic additive accounting) and surfaced multi-turn cumulative effective input/output tokens and average Prompt Cache hit rate inside the `ContextRing` popover.
+- **Dedicated Compaction Helper Profile Setting (`ProviderProfilesSection.tsx`, `SettingsModal.tsx`, `src/transport/system.ts`)**: Added an optional **Context Compaction Helper Model** `CustomSelect` wired to `PUT /api/provider/compact-profile`, allowing clinicians to assign a fast/low-cost profile for long-thread compaction or fall back to zero-cost local deterministic folding.
+
+### Changed
+- **Pinned Desktop Core Download to `Clinical-OS v1.1.0`** (`src-tauri/src/backend.rs`, `src/desktop/bridge.ts`): Updated default download archive URLs and user-facing prompts to `Clinical-OS v1.1.0` (`LuoYin v0.1.3`) while keeping Rust non-test LOC strictly within `<= 420` (`415/420`).
+
 ## [0.2.0] - 2026-12-22
 
 > **Full `Clinical-OS v1.0.1` (`LuoYin v0.1.2`) Alignment & Workbench Upgrade**: Cuts Studio over to the frozen `LuoYin` kernel ABI, adds full case lifecycle menus, streamlined provider profile configuration, per-server MCP & local plugin management, and unified paper-styled custom selects.
