@@ -39,6 +39,7 @@ import {
   probeProviderModels,
   reloadMcp,
   reloadPlugins,
+  setCompactProfile,
   setPluginEnabled,
   updateOperatorInstructions,
   updateProviderConfig,
@@ -1691,5 +1692,56 @@ describe('LuoYin v0.1.2 ABI: MCP & Plugins management', () => {
     expect(fetchMock.mock.calls[4]?.[1]?.method).toBe('POST');
     expect(reloaded.plugins).toHaveLength(1);
     expect(reloaded.mcp_servers).toEqual([sampleMcpServer]);
+  });
+
+  it('reads compact_profile_id from listProviderProfiles and updates it via setCompactProfile', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            active_profile_id: 'main-pro',
+            compact_profile_id: 'cheap-flash',
+            profiles: [],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            compact_profile_id: 'cheap-flash',
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            compact_profile_id: null,
+          }),
+          { status: 200 },
+        ),
+      );
+
+    const listRes = await listProviderProfiles(BASE);
+    expect(listRes.compact_profile_id).toBe('cheap-flash');
+
+    const setRes = await setCompactProfile('cheap-flash', BASE);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/provider/compact-profile`);
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      profile_id: 'cheap-flash',
+    });
+    expect(setRes.compact_profile_id).toBe('cheap-flash');
+
+    const cleared = await setCompactProfile(null, BASE);
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
+      profile_id: null,
+    });
+    expect(cleared.compact_profile_id).toBeNull();
   });
 });

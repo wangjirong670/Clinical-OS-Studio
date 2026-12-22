@@ -2,8 +2,10 @@ import {
   AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Download,
   FileText,
   GitCommitHorizontal,
@@ -87,6 +89,75 @@ function formatTimestamp(raw: string | null | undefined): string {
   return raw;
 }
 
+/**
+ * 生成可直接粘贴至 HIS / 病程记录框的纯文本已落印临床摘要（确定性格式化，不改写原始记录）。
+ */
+export function formatTimelineEntryForHis(
+  entry: TimelineEntry,
+  options?: {
+    caseId?: string | null;
+    history?: MainHistoryEntry | null;
+  },
+): string {
+  const trailers = options?.history?.trailers;
+  const confirmedAt = entry.confirmed_at ?? trailers?.confirmed_at ?? null;
+  const confirmedBy = entry.confirmed_by ?? trailers?.confirmed_by ?? null;
+  const verifiedSummary = entry.verified_summary ?? trailers?.verified_summary ?? null;
+  const extraTrailers = entry.extra_trailers ?? trailers?.extra_trailers ?? [];
+  const encounterTuple = extraTrailers.find(([k]) => k === 'X-Clinical-Encounter');
+  const encounterLabel = encounterTuple?.[1] ? formatEncounterValue(encounterTuple[1]) : null;
+
+  const tags = [formatKindLabel(entry.kind)];
+  if (encounterLabel) tags.push(encounterLabel);
+  if (!entry.effective) tags.push('已被冲正');
+
+  const lines: string[] = [`【${tags.join(' · ')}】${entry.subject}`];
+  if (options?.caseId) {
+    lines.push(`病例编号：${options.caseId}`);
+  }
+  lines.push(`发生时间（业务）：${formatTimestamp(entry.occurred_at)}`);
+  lines.push(
+    `确认入账时间：${formatTimestamp(confirmedAt)}${confirmedBy ? `（确认人：${confirmedBy}）` : ''}`,
+  );
+  if (entry.corrects_commit) {
+    lines.push(`红字冲正目标：${shortOid(entry.corrects_commit)}`);
+  }
+  if (entry.corrected_by.length > 0) {
+    lines.push(`已被后续冲正：${entry.corrected_by.map(shortOid).join('、')}`);
+  }
+  if (verifiedSummary && verifiedSummary.trim().length > 0) {
+    lines.push(`确定性验真：${verifiedSummary.trim()}`);
+  }
+  lines.push(`留痕锚点：${shortOid(entry.commit_oid)}`);
+  return lines.join('\n');
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall through to textarea fallback
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', 'true');
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
+
 function compareTimestampAsc(
   a: TimelineEntry,
   b: TimelineEntry,
@@ -161,6 +232,16 @@ export function TimelineLedgerPanel({
   const mainReqSeqRef = useRef(0);
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const pendingScrollOidRef = useRef<string | null>(null);
+  const [copiedOid, setCopiedOid] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const historyMap = useMemo(() => {
     const map = new Map<string, MainHistoryEntry>();
@@ -254,6 +335,23 @@ export function TimelineLedgerPanel({
       }
     },
     [baseUrl, caseId, noteStates, openNotes],
+  );
+
+  const handleCopySummary = useCallback(
+    async (entry: TimelineEntry, history?: MainHistoryEntry | null) => {
+      const text = formatTimelineEntryForHis(entry, { caseId, history });
+      const ok = await copyTextToClipboard(text);
+      if (!ok) return;
+      setCopiedOid(entry.commit_oid);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedOid((current) => (current === entry.commit_oid ? null : current));
+        copyTimerRef.current = null;
+      }, 1800);
+    },
+    [caseId],
   );
 
   const loadMainFiles = useCallback(async () => {
@@ -607,15 +705,36 @@ export function TimelineLedgerPanel({
 
                   {/* Audit voucher collapsed by default + on-demand refs/notes/verify viewer */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <button
-                      type="button"
-                      className="archive-link-btn"
-                      aria-expanded={noteOpen}
-                      onClick={() => void handleToggleVerifyNote(entry.commit_oid)}
-                    >
-                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                      <span>{noteOpen ? '收起验真报告' : '查看验真报告'}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="archive-link-btn"
+                        aria-expanded={noteOpen}
+                        onClick={() => void handleToggleVerifyNote(entry.commit_oid)}
+                      >
+                        <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                        <span>{noteOpen ? '收起验真报告' : '查看验真报告'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="archive-link-btn"
+                        data-testid={`copy-summary-${entry.commit_oid}`}
+                        title="复制结构化临床摘要，可直接粘贴到 HIS / 电子病历系统"
+                        onClick={() => void handleCopySummary(entry, history)}
+                      >
+                        {copiedOid === entry.commit_oid ? (
+                          <>
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            <span>已复制摘要</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" aria-hidden="true" />
+                            <span>复制摘要</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   {noteOpen && (

@@ -17,6 +17,7 @@ import {
   deleteProviderProfile,
   normalizeProviderKind,
   probeProviderModels,
+  setCompactProfile,
   upsertProviderProfile,
 } from '../../transport/system';
 import type {
@@ -31,6 +32,7 @@ export interface ProviderProfilesSectionProps {
   baseUrl: string;
   profiles: ProviderProfileView[];
   activeProfileId: string | null;
+  compactProfileId?: string | null;
   currentConfig: ProviderConfig | null;
   locked?: boolean;
   initialEditProfileId?: string | null;
@@ -244,6 +246,7 @@ export function ProviderProfilesSection({
   baseUrl,
   profiles,
   activeProfileId,
+  compactProfileId = null,
   currentConfig,
   locked = false,
   initialEditProfileId = null,
@@ -267,7 +270,33 @@ export function ProviderProfilesSection({
   const [probedModels, setProbedModels] = useState<ModelMetadata[]>([]);
   const [probeDone, setProbeDone] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingCompactProfile, setSavingCompactProfile] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const handleCompactProfileChange = async (nextId: string) => {
+    if (locked || savingCompactProfile) return;
+    const normalized = nextId.trim().length > 0 ? nextId.trim() : null;
+    setSavingCompactProfile(true);
+    setBanner(null);
+    try {
+      await setCompactProfile(normalized, baseUrl);
+      await onProfilesChanged?.();
+      const target = normalized ? profiles.find((p) => p.id === normalized) : null;
+      setBanner({
+        kind: 'neutral',
+        text: target
+          ? `上下文压缩辅助模型已设为「${getProfileLabel(target)}」（长对话压缩时将优先调用该模型）。`
+          : '已恢复默认压缩策略（本地确定性折叠，不额外消耗模型额度）。',
+      });
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : '更新压缩辅助模型失败',
+      });
+    } finally {
+      setSavingCompactProfile(false);
+    }
+  };
 
   useEffect(() => {
     if (!initialEditProfileId) return;
@@ -744,6 +773,37 @@ export function ProviderProfilesSection({
             );
           })}
         </ul>
+      )}
+
+      {profiles.length > 0 && (
+        <div
+          className="infra-list-item space-y-2"
+          data-testid="compact-profile-setting"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <label htmlFor="compact-profile-select" className="infra-label">
+                上下文压缩辅助模型（可选）
+              </label>
+              <p className="provider-hint-inline">
+                触发长对话压缩时单独调用廉价/快速模型生成摘要；默认走本地确定性折叠，零额度消耗。
+              </p>
+            </div>
+          </div>
+          <CustomSelect<string>
+            id="compact-profile-select"
+            value={compactProfileId ?? ''}
+            disabled={locked || savingCompactProfile}
+            options={[
+              { value: '', label: '默认（本地确定性折叠，不消耗模型额度）' },
+              ...profiles.map((profile) => ({
+                value: profile.id,
+                label: `${getProfileLabel(profile)} · ${profile.model}`,
+              })),
+            ]}
+            onChange={(nextValue) => void handleCompactProfileChange(nextValue)}
+          />
+        </div>
       )}
 
       {editor && !locked && (

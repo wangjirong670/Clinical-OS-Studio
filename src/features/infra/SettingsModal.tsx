@@ -68,6 +68,7 @@ export interface SettingsModalProps {
   providerConfig: ProviderConfig | null;
   providerProfiles?: ProviderProfileView[];
   activeProfileId?: string | null;
+  compactProfileId?: string | null;
   initialEditProfileId?: string | null;
   onClearInitialEditProfile?: () => void;
   onSwitchProfile?: (
@@ -204,6 +205,7 @@ export function SettingsModal({
   providerConfig,
   providerProfiles = [],
   activeProfileId = null,
+  compactProfileId = null,
   initialEditProfileId = null,
   onClearInitialEditProfile,
   onSwitchProfile,
@@ -453,6 +455,7 @@ export function SettingsModal({
                     baseUrl={baseUrl}
                     profiles={providerProfiles}
                     activeProfileId={resolvedActiveId}
+                    compactProfileId={compactProfileId}
                     currentConfig={providerConfig}
                     locked={policy.lockProviderConfig}
                     initialEditProfileId={initialEditProfileId}

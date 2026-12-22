@@ -269,7 +269,13 @@ export interface ProviderProfileView {
 export interface ProviderProfilesListResponse {
   ok: true;
   active_profile_id: string | null;
+  compact_profile_id?: string | null;
   profiles: ProviderProfileView[];
+}
+
+export interface SetCompactProfileResponse {
+  ok: true;
+  compact_profile_id: string | null;
 }
 
 export interface UpsertProviderProfileInput {
@@ -898,12 +904,25 @@ export type SessionRecord =
       [key: string]: unknown;
     };
 
+export interface SessionUsageSummary {
+  turns: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  effective_input_tokens: number;
+  total_tokens: number;
+  cache_hit_ratio?: number | null;
+  cache_hit_percent?: number | null;
+}
+
 export interface SessionDetailResponse {
   ok: boolean;
   session_id: string;
   records: SessionRecord[];
   parse_errors?: number;
   skipped_corrupt_lines?: number;
+  usage_summary?: SessionUsageSummary;
 }
 
 export interface DeleteSessionResponse {
@@ -927,6 +946,7 @@ export interface CompactResponse {
   kept_messages: number;
   summary: string;
   message?: string | null;
+  used_profile_id?: string | null;
 }
 
 export interface ResetRequest {

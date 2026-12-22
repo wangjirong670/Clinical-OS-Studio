@@ -35,6 +35,7 @@ import type {
   ProviderProfilesListResponse,
   ReloadMcpResponse,
   ReloadPluginsResponse,
+  SetCompactProfileResponse,
   SetPluginEnabledResponse,
   UpdateClinicianInstructionsResult,
   UpdateProviderConfigInput,
@@ -294,6 +295,7 @@ export async function listProviderProfiles(
   const raw = await requestJson<{
     ok: true;
     active_profile_id?: string | null;
+    compact_profile_id?: string | null;
     profiles?: unknown[];
   }>('/api/provider/profiles', {
     method: 'GET',
@@ -302,7 +304,26 @@ export async function listProviderProfiles(
   return {
     ok: true,
     active_profile_id: typeof raw.active_profile_id === 'string' ? raw.active_profile_id : null,
+    compact_profile_id: typeof raw.compact_profile_id === 'string' ? raw.compact_profile_id : null,
     profiles: Array.isArray(raw.profiles) ? raw.profiles.map(normalizeProviderProfile) : [],
+  };
+}
+
+export async function setCompactProfile(
+  profileId: string | null,
+  baseUrl?: string,
+): Promise<SetCompactProfileResponse> {
+  const raw = await requestJson<{
+    ok: true;
+    compact_profile_id?: string | null;
+  }>('/api/provider/compact-profile', {
+    method: 'PUT',
+    body: JSON.stringify({ profile_id: profileId && profileId.trim() ? profileId.trim() : null }),
+    baseUrl,
+  });
+  return {
+    ok: true,
+    compact_profile_id: typeof raw.compact_profile_id === 'string' ? raw.compact_profile_id : null,
   };
 }
 

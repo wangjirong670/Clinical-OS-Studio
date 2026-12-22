@@ -8,7 +8,11 @@ import {
 import { deriveGateState, extractAckBinding, isAckValid } from '../gate';
 import { appReducer, createInitialAppState } from '../reducer';
 import { makeCaseThreadKey, makeUnassignedThreadKey, parseThreadKey } from '../types';
-import { computeCacheHitPercent, computeEffectiveContextTokens } from '../usage';
+import {
+  aggregateSessionUsage,
+  computeCacheHitPercent,
+  computeEffectiveContextTokens,
+} from '../usage';
 
 function makeReport(overrides: Partial<VerifyReport> = {}): VerifyReport {
   return {
@@ -767,6 +771,78 @@ describe('protocol alignment: usage, compaction, migration, pure proposal & tran
       correctsCommit: null,
       sessionRef: 'sess-r1',
       branchName: 'work/b1',
+    });
+  });
+
+  it('aggregates session-wide token usage and average Prompt Cache hit rate across OpenAI and Anthropic turns', () => {
+    expect(aggregateSessionUsage([])).toBeNull();
+
+    const summary = aggregateSessionUsage(
+      [
+        {
+          id: 'u-1',
+          kind: 'user',
+          content: 'hi',
+          timestamp: '2026-12-22T10:00:00Z',
+        },
+        // OpenAI inclusive: input=1000 includes cacheRead=800 -> effective=1000
+        {
+          id: 'a-1',
+          kind: 'assistant',
+          content: 'r1',
+          reasoning: '',
+          reasoningStartedAt: null,
+          reasoningDurationMs: null,
+          steps: [],
+          loopWarnings: [],
+          turnHasEdits: false,
+          editedPaths: [],
+          status: 'done',
+          timestamp: '2026-12-22T10:00:01Z',
+          usage: {
+            inputTokens: 1000,
+            outputTokens: 200,
+            totalTokens: 1200,
+            cacheReadTokens: 800,
+            cachedTokens: 800,
+            cacheWriteTokens: null,
+          },
+        },
+        // Anthropic additive: input=200 + cacheRead=600 + cacheWrite=200 -> effective=1000
+        {
+          id: 'a-2',
+          kind: 'assistant',
+          content: 'r2',
+          reasoning: '',
+          reasoningStartedAt: null,
+          reasoningDurationMs: null,
+          steps: [],
+          loopWarnings: [],
+          turnHasEdits: false,
+          editedPaths: [],
+          status: 'done',
+          timestamp: '2026-12-22T10:00:02Z',
+          usage: {
+            inputTokens: 200,
+            outputTokens: 150,
+            totalTokens: 1150,
+            cacheReadTokens: 600,
+            cachedTokens: null,
+            cacheWriteTokens: 200,
+          },
+        },
+      ],
+      'openai-chat',
+    );
+
+    expect(summary).toEqual({
+      turns: 2,
+      effectiveInputTokens: 2000,
+      outputTokens: 350,
+      cacheReadTokens: 1400,
+      cacheWriteTokens: 200,
+      totalTokens: 2350,
+      cacheHitPercent: 70,
     });
   });
 });

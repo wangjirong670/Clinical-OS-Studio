@@ -1,10 +1,15 @@
 import { Loader2, Minimize2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { UsageSnapshot } from '../state/types';
-import { computeCacheHitPercent, computeEffectiveContextTokens } from '../state/usage';
+import {
+  computeCacheHitPercent,
+  computeEffectiveContextTokens,
+  type SessionUsageAggregate,
+} from '../state/usage';
 
 export interface ContextRingProps {
   usage: UsageSnapshot | null;
+  sessionUsage?: SessionUsageAggregate | null;
   provider?: string | null;
   contextWindowTokens?: number | null;
   autoCompactPercent?: number;
@@ -39,6 +44,7 @@ function formatPercent(numerator: number | null, denominator: number | null): st
 
 export function ContextRing({
   usage,
+  sessionUsage = null,
   provider,
   contextWindowTokens,
   autoCompactPercent = 80,
@@ -360,6 +366,40 @@ export function ContextRing({
                     <dt style={{ color: 'var(--ink-muted)' }}>本步输出</dt>
                     <dd style={{ color: 'var(--ink-secondary)' }}>
                       {formatCompactTokens(outputTokens)}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </div>
+          )}
+
+          {/* Cumulative session telemetry (mirrors LuoYin SessionUsageSummary) */}
+          {sessionUsage && sessionUsage.turns > 0 && (
+            <div
+              className="mt-3 pt-3"
+              style={{ borderTop: '1px solid var(--border-subtle)' }}
+              data-testid="session-usage-summary"
+            >
+              <div
+                className="mb-1.5 flex items-center justify-between text-[11px] font-medium"
+                style={{ color: 'var(--ink-secondary)' }}
+              >
+                <span>本会话累计（{sessionUsage.turns} 轮）</span>
+                <span>总计 {formatCompactTokens(sessionUsage.totalTokens)}</span>
+              </div>
+              <dl className="space-y-1 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <dt style={{ color: 'var(--ink-muted)' }}>累计有效输入 / 输出</dt>
+                  <dd style={{ color: 'var(--ink-secondary)' }}>
+                    {formatCompactTokens(sessionUsage.effectiveInputTokens)} /{' '}
+                    {formatCompactTokens(sessionUsage.outputTokens)}
+                  </dd>
+                </div>
+                {sessionUsage.cacheHitPercent !== null && sessionUsage.cacheReadTokens > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt style={{ color: 'var(--ink-muted)' }}>会话平均缓存命中</dt>
+                    <dd style={{ color: 'var(--ink-primary)' }}>
+                      {formatCompactTokens(sessionUsage.cacheReadTokens)}（{sessionUsage.cacheHitPercent}%）
                     </dd>
                   </div>
                 )}

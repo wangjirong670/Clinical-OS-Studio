@@ -20,6 +20,7 @@ import {
 } from 'react';
 import { ContextRing } from '../../components/ContextRing';
 import { ReasoningEffortCapsule } from '../../components/ReasoningEffortCapsule';
+import { aggregateSessionUsage } from '../../state/usage';
 import { getPolicyConfig, type ComposerSkillChip } from '../../config/policy';
 import { useActiveThread } from '../../state/store';
 import type {
@@ -1238,6 +1239,7 @@ export function Composer({
 
             <ContextRing
               usage={composer.usage}
+              sessionUsage={aggregateSessionUsage(activeThread.messages, provider ?? undefined)}
               provider={provider}
               contextWindowTokens={contextWindowTokens}
               autoCompactPercent={autoCompactPercent}

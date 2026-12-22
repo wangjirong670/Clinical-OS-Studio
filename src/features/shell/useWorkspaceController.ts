@@ -106,6 +106,7 @@ export function useWorkspaceController() {
   const [providerConfig, setProviderConfig] = useState<ProviderConfig | null>(null);
   const [providerProfiles, setProviderProfiles] = useState<ProviderProfileView[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
+  const [compactProfileId, setCompactProfileId] = useState<string | null>(null);
   const [workspaceStatus, setWorkspaceStatus] = useState<WorkspaceStatus | null>(null);
   const [sourceFiles, setSourceFiles] = useState<string[]>([]);
 
@@ -190,9 +191,11 @@ export function useWorkspaceController() {
         if (profilesRes.status === 'fulfilled') {
           setProviderProfiles(profilesRes.value.profiles);
           setActiveProfileId(profilesRes.value.active_profile_id ?? null);
+          setCompactProfileId(profilesRes.value.compact_profile_id ?? null);
         } else {
           setProviderProfiles([]);
           setActiveProfileId(nextConfig?.active_profile_id ?? nextHealth.active_profile_id ?? null);
+          setCompactProfileId(null);
         }
         setCases(casesRes.status === 'fulfilled' ? casesRes.value : []);
         setUnassignedSessions(scratchRes.status === 'fulfilled' ? scratchRes.value : []);
@@ -218,6 +221,7 @@ export function useWorkspaceController() {
         setProviderConfig(null);
         setProviderProfiles([]);
         setActiveProfileId(null);
+        setCompactProfileId(null);
         setWorkspaceStatus(null);
         setSourceFiles([]);
         setCases([]);
@@ -965,6 +969,7 @@ export function useWorkspaceController() {
     if (profilesRes.status === 'fulfilled') {
       setProviderProfiles(profilesRes.value.profiles);
       setActiveProfileId(profilesRes.value.active_profile_id ?? null);
+      setCompactProfileId(profilesRes.value.compact_profile_id ?? null);
     } else if (configRes.status === 'fulfilled') {
       setActiveProfileId(configRes.value.active_profile_id ?? null);
     } else if (healthRes.status === 'fulfilled') {
@@ -1268,6 +1273,7 @@ export function useWorkspaceController() {
     providerConfig,
     providerProfiles,
     activeProfileId,
+    compactProfileId,
     workspaceStatus,
     sourceFiles,
     isReadOnlyNoKey,

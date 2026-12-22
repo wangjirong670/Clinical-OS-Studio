@@ -689,6 +689,7 @@ export function AppShell() {
         providerConfig={ws.providerConfig}
         providerProfiles={ws.providerProfiles}
         activeProfileId={ws.activeProfileId}
+        compactProfileId={ws.compactProfileId}
         initialEditProfileId={settingsEditProfileId}
         onClearInitialEditProfile={() => setSettingsEditProfileId(null)}
         onSwitchProfile={ws.switchProviderProfile}

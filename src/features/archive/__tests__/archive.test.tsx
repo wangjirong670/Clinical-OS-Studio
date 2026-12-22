@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RightDrawer } from '../../shell/RightDrawer';
 import { VerifyReportPanel } from '../../review/VerifyReportPanel';
 import { SourceObservationPanel } from '../SourceObservationPanel';
-import { TimelineLedgerPanel } from '../TimelineLedgerPanel';
+import {
+  formatTimelineEntryForHis,
+  TimelineLedgerPanel,
+} from '../TimelineLedgerPanel';
 import type { MainHistoryEntry, PreviewDetail, VerifyReport } from '../../../transport/types';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -422,5 +425,64 @@ describe('M2 archive & right drawer', () => {
     expect(screen.queryByText(/第 10–0 行/)).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('有效行号区间为 1..=5');
     expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
+  });
+
+  it('formats HIS clinical summary deterministically and copies it to clipboard from timeline card', async () => {
+    const commitOid = 'dddd111122223333444455556666777788889999';
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      const entry = {
+        commit_oid: commitOid,
+        subject: '骨科随访复诊：左股骨颈术后 6 周复查 X 线对位良好',
+        kind: 'entry' as const,
+        occurred_at: '2026-12-22T09:30:00+08:00',
+        confirmed_at: '2026-12-22T09:45:00+08:00',
+        confirmed_by: 'dr.wang',
+        verified_summary: 'PASS (2 pass)',
+        corrects_commit: null,
+        corrected_by: [],
+        effective: true,
+        extra_trailers: [['X-Clinical-Encounter', 'follow-up']] as Array<[string, string]>,
+      };
+
+      const formatted = formatTimelineEntryForHis(entry, { caseId: 'case-ortho-01' });
+      expect(formatted).toContain('【常规诊疗 · 随访复诊】骨科随访复诊：左股骨颈术后 6 周复查 X 线对位良好');
+      expect(formatted).toContain('病例编号：case-ortho-01');
+      expect(formatted).toContain('发生时间（业务）：2026-12-22T09:30:00+08:00');
+      expect(formatted).toContain('确认入账时间：2026-12-22T09:45:00+08:00（确认人：dr.wang）');
+      expect(formatted).toContain('确定性验真：PASS (2 pass)');
+      expect(formatted).toContain('留痕锚点：dddd1111');
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        if (String(input).endsWith('/api/ledgers/case-ortho-01/timeline')) {
+          return jsonResponse({
+            ok: true,
+            ledger_id: 'case-ortho-01',
+            event_timeline: [entry],
+            posting_timeline: [entry],
+          });
+        }
+        return jsonResponse({ ok: false }, 404);
+      });
+
+      render(<TimelineLedgerPanel caseId="case-ortho-01" mainHistory={[]} />);
+      const copyBtn = await screen.findByTestId(`copy-summary-${commitOid}`);
+      fireEvent.click(copyBtn);
+
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      expect(writeText).toHaveBeenCalledWith(formatted);
+      expect(await screen.findByText('已复制摘要')).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: originalClipboard,
+        configurable: true,
+      });
+    }
   });
 });

@@ -1,4 +1,14 @@
-import type { UsageSnapshot } from './types';
+import type { ThreadMessage, UsageSnapshot } from './types';
+
+export interface SessionUsageAggregate {
+  turns: number;
+  effectiveInputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  cacheHitPercent: number | null;
+}
 
 function toNonNegativeInt(val: number | null | undefined): number | null {
   if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
@@ -54,4 +64,51 @@ export function computeCacheHitPercent(
   if (cacheRead === null) return null;
 
   return Math.floor((Math.min(cacheRead, effective) * 100) / effective);
+}
+
+/**
+ * Deterministically aggregates cumulative token usage and average prompt-cache hit rate
+ * across all assistant messages in a thread (mirrors LuoYin `LoadedTranscript::usage_summary`).
+ */
+export function aggregateSessionUsage(
+  messages: ThreadMessage[],
+  provider?: string,
+): SessionUsageAggregate | null {
+  let turns = 0;
+  let effectiveInputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+
+  for (const msg of messages) {
+    if (msg.kind !== 'assistant' || !msg.usage) continue;
+    const eff = computeEffectiveContextTokens(msg.usage, provider);
+    const out = toNonNegativeInt(msg.usage.outputTokens) ?? 0;
+    const cr = toNonNegativeInt(msg.usage.cacheReadTokens ?? msg.usage.cachedTokens) ?? 0;
+    const cw = toNonNegativeInt(msg.usage.cacheWriteTokens) ?? 0;
+    if (eff === null && out === 0 && cr === 0 && cw === 0) continue;
+
+    turns += 1;
+    effectiveInputTokens += eff ?? 0;
+    outputTokens += out;
+    cacheReadTokens += cr;
+    cacheWriteTokens += cw;
+  }
+
+  if (turns === 0) return null;
+  const totalTokens = effectiveInputTokens + outputTokens;
+  const cacheHitPercent =
+    effectiveInputTokens > 0
+      ? Math.floor((Math.min(cacheReadTokens, effectiveInputTokens) * 100) / effectiveInputTokens)
+      : null;
+
+  return {
+    turns,
+    effectiveInputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    totalTokens,
+    cacheHitPercent,
+  };
 }

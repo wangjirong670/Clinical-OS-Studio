@@ -1000,4 +1000,91 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     });
     expect('api_key' in putBodies[1]!.body).toBe(false);
   });
+
+  it('allows configuring independent compact helper profile via CustomSelect and calls PUT /api/provider/compact-profile', async () => {
+    const compactCalls: Array<Record<string, unknown>> = [];
+    const onProviderSaved = vi.fn();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/provider/compact-profile') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        compactCalls.push(body);
+        return jsonResponse({ ok: true, compact_profile_id: body.profile_id ?? null });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    render(
+      <SettingsModal
+        open
+        initialTab="provider"
+        baseUrl="http://127.0.0.1:3000"
+        providerConfig={{
+          provider: 'openai-chat',
+          model: 'gpt-4o',
+          model_display_name: null,
+          base_url: 'https://api.openai.com/v1',
+          api_key_env: 'OPENAI_API_KEY',
+          api_key_source: 'override',
+          has_api_key: true,
+          config_source: 'profile',
+          max_tokens: 4096,
+          context_window_tokens: 128000,
+          auto_compact_percent: 80,
+          input_modalities: ['text'],
+          persisted: true,
+          model_profiles: [],
+          active_profile_id: 'main-pro',
+        }}
+        providerProfiles={[
+          {
+            id: 'main-pro',
+            name: '主力临床模型',
+            provider: 'openai-chat',
+            base_url: 'https://api.openai.com/v1',
+            model: 'gpt-4o',
+            api_key_env: 'OPENAI_API_KEY',
+            has_api_key: true,
+            has_saved_api_key: true,
+            api_key_source: 'override',
+            max_tokens: 4096,
+            auto_compact_percent: 80,
+            input_modalities: ['text'],
+          },
+          {
+            id: 'cheap-flash',
+            name: '轻量压缩模型',
+            provider: 'openai-chat',
+            base_url: 'https://api.openai.com/v1',
+            model: 'gpt-4o-mini',
+            api_key_env: 'OPENAI_API_KEY',
+            has_api_key: true,
+            has_saved_api_key: true,
+            api_key_source: 'override',
+            max_tokens: 4096,
+            auto_compact_percent: 80,
+            input_modalities: ['text'],
+          },
+        ]}
+        activeProfileId="main-pro"
+        compactProfileId={null}
+        onProviderSaved={onProviderSaved}
+        onReconnect={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const compactSection = screen.getByTestId('compact-profile-setting');
+    const trigger = within(compactSection).getByRole('combobox');
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('option', { name: '轻量压缩模型 · gpt-4o-mini' }));
+
+    await waitFor(() => expect(compactCalls).toHaveLength(1));
+    expect(compactCalls[0]).toEqual({ profile_id: 'cheap-flash' });
+    expect(onProviderSaved).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText(/上下文压缩辅助模型已设为「轻量压缩模型」/),
+    ).toBeInTheDocument();
+  });
 });
