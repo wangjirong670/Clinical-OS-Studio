@@ -12,8 +12,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
-  <a href="https://github.com/wangjirong670/Clinical-OS-Studio/releases"><img src="https://img.shields.io/badge/release-v0.1.0-brightgreen.svg" alt="Release v0.1.0" /></a>
-  <a href="https://github.com/wangjirong670/Clinical-OS/releases/latest"><img src="https://img.shields.io/badge/Clinical--OS%20Core-%3E%3D%20v1.0.0-88afca.svg" alt="需要 Clinical-OS 核心 >= v1.0.0" /></a>
+  <a href="https://github.com/wangjirong670/Clinical-OS-Studio/releases"><img src="https://img.shields.io/badge/release-v0.2.0-brightgreen.svg" alt="Release v0.2.0" /></a>
+  <a href="https://github.com/wangjirong670/Clinical-OS/releases/latest"><img src="https://img.shields.io/badge/Clinical--OS%20Core-%3E%3D%20v1.0.1-88afca.svg" alt="需要 Clinical-OS 核心 >= v1.0.1" /></a>
   <a href="src-tauri/Cargo.toml"><img src="https://img.shields.io/badge/Tauri%202-React%2019%20%2B%20TypeScript-orange.svg" alt="Tauri 2 + React 19" /></a>
   <a href="https://github.com/wangjirong670/Clinical-OS-Studio/actions/workflows/ci-release.yml"><img src="https://img.shields.io/badge/CI-Windows%20%7C%20macOS%20%7C%20Linux-brightgreen.svg" alt="CI" /></a>
 </p>
@@ -58,10 +58,10 @@
 
 ## 为什么采用独立的 `Apache-2.0` 前端工作台？
 
-Clinical-OS 将**纯 Rust 核心运行时**（`Clinical-OS v1.0.0+`，基于通用纯 Rust 内核 `LuoYin`，采用 `AGPL-3.0-only`）与**面向医生的图形工作台**（`Apache-2.0`）彻底物理隔离：
+Clinical-OS 将**纯 Rust 核心运行时**（`Clinical-OS v1.0.1+`，基于通用纯 Rust 内核 `LuoYin v0.1.2`，采用 `AGPL-3.0-only`）与**面向医生的图形工作台**（`Apache-2.0`）彻底物理隔离：
 
-- **零捆绑核心 · 首次弹窗知情下载**：Studio 桌面安装包**不包含任何 `AGPL-3.0-only` 代码或二进制**。首次打开若本机未安装 `clinical-os`，将弹出清晰的 **AGPL-3.0 协议提示窗**；用户确认同意后，通过系统原生 `curl` 拉取官方 [`Clinical-OS v1.0.0`](https://github.com/wangjirong670/Clinical-OS/releases/tag/v1.0.0) 预编译归档、核对官方 `.sha256` 校验和并解压落盘到 `~/.clinical-os/bin/` 自动启动（底部同时保留「选择本机已有文件」与「连接远程服务地址」入口）。
-- **纯粹 HTTP/SSE 协议客户端（`LuoYin` 冻结 ABI）**：前端与桌面壳内零 Git 操作、零重复引文验真、零前端明文密钥落盘，一切真源来自 `clinical-os serve`（`>= v1.0.0`，全切 `/api/ledgers`、`/api/operator`、`x-luoyin-session-id` 与 `refs/notes/verify`）。
+- **零捆绑核心 · 首次弹窗知情下载**：Studio 桌面安装包**不包含任何 `AGPL-3.0-only` 代码或二进制**。首次打开若本机未安装 `clinical-os`，将弹出清晰的 **AGPL-3.0 协议提示窗**；用户确认同意后，通过系统原生 `curl` 拉取官方 [`Clinical-OS v1.0.1`](https://github.com/wangjirong670/Clinical-OS/releases/tag/v1.0.1) 预编译归档、核对官方 `.sha256` 校验和并解压落盘到 `~/.clinical-os/bin/` 自动启动（底部同时保留「选择本机已有文件」与「连接远程服务地址」入口）。
+- **纯粹 HTTP/SSE 协议客户端（`LuoYin` 冻结 ABI）**：前端与桌面壳内零 Git 操作、零重复引文验真、零前端明文密钥落盘，一切真源来自 `clinical-os serve`（`>= v1.0.1`，全切 `/api/ledgers`、`/api/operator`、`/api/mcp/*`、`/api/plugins/*`、`x-luoyin-session-id` 与 `refs/notes/verify`）。
 
 ---
 
@@ -89,7 +89,7 @@ Clinical-OS 将**纯 Rust 核心运行时**（`Clinical-OS v1.0.0+`，基于通�
 ### 方式一：直接下载桌面安装包（推荐）
 1. 前往 **[Releases](https://github.com/wangjirong670/Clinical-OS-Studio/releases/latest)** 下载对应平台安装包（Windows `.msi` / `-setup.exe`，macOS Apple Silicon `.dmg`，Linux `.AppImage` / `.deb`）。
 2. 安装后启动 **Clinical-OS Studio**：
-   - 若本机尚未安装 `clinical-os`，阅读并同意 **AGPL-3.0 协议提示窗**即可自动下载校验 `Clinical-OS Core v1.0.0`；也可直接选择本机已有文件或输入远程服务地址。
+   - 若本机尚未安装 `clinical-os`，阅读并同意 **AGPL-3.0 协议提示窗**即可自动下载校验 `Clinical-OS Core v1.0.1`；也可直接选择本机已有文件或输入远程服务地址。
 3. **macOS 特别说明（实验性 · 未公证）**：当前 `aarch64` `.dmg` 由 GitHub Actions `macos-latest` 自动编译校验，尚未经过 Apple 公证。首次打开若被拦截，请运行：
    ```bash
    xattr -cr "/Applications/Clinical-OS Studio.app"

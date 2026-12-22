@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
-export const CORE_RELEASE_VERSION = 'v1.0.0';
+export const CORE_RELEASE_VERSION = 'v1.0.1';
 export const CORE_REPO_URL = 'https://github.com/wangjirong670/Clinical-OS';
 export const CORE_LICENSE_URL = 'https://github.com/wangjirong670/Clinical-OS/blob/main/LICENSE';
 

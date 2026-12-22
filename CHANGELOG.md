@@ -4,19 +4,31 @@ All notable changes to **Clinical-OS Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-22
 
-### Changed (Clinical-OS v1.0.0 / LuoYin Kernel ABI Cutover)
-- **Minimum Compatible Core Raised to `Clinical-OS >= v1.0.0`** (built on the pure-Rust `LuoYin` kernel ABI):
-  - Switched all ledger/case endpoints from `/api/cases/*` to `/api/ledgers/*` (`ledger_id`), operator instructions from `/api/clinician` to `/api/operator`, and session header parsing from `x-clinical-session-id` to `x-luoyin-session-id`.
-  - Updated `/api/health` contract check to require `abi_version` and surface a clear upgrade prompt (plus one-click `v1.0.0` download in desktop mode) when connected to legacy `v0.6/v0.7` cores or backends returning `404` on `/api/ledgers`.
-  - Updated Tauri desktop core downloader (`src-tauri/src/backend.rs` & `src/desktop/bridge.ts`) to pin `Clinical-OS v1.0.0` release archives while preserving the zero-bundling `AGPL-3.0-only` consent flow, and matched lowercase `clinical-os listening on` stdout port discovery.
-  - Updated `Posting-Kind` enum from `visit` to `entry | estimate-change | correction`, added optional `X-Clinical-Encounter` tuple trailer (`outpatient | follow-up | inpatient | emergency | consultation`), enforced required objective `body` for `correction` records, and handled Slot 2 `HTTP 403 policy_denied`.
-  - Adapted `/api/doctor` (`ledgers` section + `distro_version` / `kernel_abi_version`), `/api/provider/config`, `/api/sources`, `/api/sources/mounts`, `/api/mcp/reload`, and `user_message` transcript records to live `v1.0.0` payloads.
+> **Full `Clinical-OS v1.0.1` (`LuoYin v0.1.2`) Alignment & Workbench Upgrade**: Cuts Studio over to the frozen `LuoYin` kernel ABI, adds full case lifecycle menus, streamlined provider profile configuration, per-server MCP & local plugin management, and unified paper-styled custom selects.
 
 ### Added
+- **Case Workspace Context Menu (`LeftSidebar.tsx`, `useWorkspaceController.ts`, `AppShell.tsx`)**:
+  - Added right-click and overflow menus on every case folder supporting display-name aliasing (`PATCH /api/ledgers/{id}` without mutating underlying directory names), read-only archiving with a collapsible **Archived** sidebar section and top restore banner, and confirmation-gated deletion strictly limited to unsealed draft cases (`sealed_count === 0`, removing orphan sessions; sealed cases remain archive-only).
+- **MCP Per-Server Management & JSON Import (`McpModal.tsx`, `src/transport/system.ts`)**:
+  - Separated **User MCPs** from read-only **Plugin MCPs**, added single-server create/edit/toggle/delete (`PUT/DELETE /api/mcp/servers/{name}`) with redacted key-preservation (`env_keys` / `header_keys` + `clear_*_keys`), and added Claude-compatible `.mcp.json` paste import (`POST /api/mcp/servers/import-json`).
+- **Plugins Local Import, Toggle, Uninstall & AI Authoring Entry (`PluginsModal.tsx`)**:
+  - Added native directory picker (`pickDirectory`) / path import (`POST /api/plugins/import`), persisted enable/disable toggling (`PATCH /api/plugins/{name}`), uninstall with confirmation (`DELETE /api/plugins/{name}`), hot reload (`POST /api/plugins/reload`), full `/skill` chip & source/MCP badge rendering, and an **AI Author New Plugin** shortcut prefilling the composer for `plugin_author`.
 - **Dual-Axis Timeline & `refs/notes/verify` Viewer**: Added event-axis (`Occurred-At`) vs posting-axis (`Confirmed-At`) toggle in `TimelineLedgerPanel`, on-demand `GET /api/ledgers/{ledger_id}/notes/{commit_oid}` verification report loading, and `kind: "custom"` (`clinical_dose_unit`) check rendering.
-- **New Transport Primitives**: Added `getBranchDiff`, `saveBranchProposal`, and `getVerifyNote` in `src/transport/ledgers.ts`.
+- **Unified Paper-Theme Custom Select (`src/components/CustomSelect.tsx`)**: Replaced all native browser `<select>` controls across Settings and MCP forms with an accessible, keyboard-navigable paper-styled dropdown matching `BranchSwitcher`.
+- **New Transport Primitives**: Added `updateLedgerMeta`, `deleteLedger`, `getBranchDiff`, `saveBranchProposal`, `getVerifyNote`, `listMcpServers`, `upsertMcpServer`, `importMcpJson`, `deleteMcpServer`, `listPlugins`, `importPlugin`, `setPluginEnabled`, `deletePlugin`, and `reloadPlugins`.
+
+### Changed (Clinical-OS v1.0.1 / LuoYin v0.1.2 ABI Cutover)
+- **Minimum Compatible Core Raised to `Clinical-OS >= v1.0.1`** (built on the pure-Rust `LuoYin v0.1.2` kernel ABI):
+  - Switched all ledger/case endpoints from `/api/cases/*` to `/api/ledgers/*` (`ledger_id`), operator instructions from `/api/clinician` to `/api/operator`, and session header parsing from `x-clinical-session-id` to `x-luoyin-session-id`.
+  - Updated `/api/health` contract check to require `abi_version` and surface a clear upgrade prompt (plus one-click `v1.0.1` download in desktop mode) when connected to legacy `v0.6/v0.7` cores or backends returning `404` on `/api/ledgers`.
+  - Updated Tauri desktop core downloader (`src-tauri/src/backend.rs` & `src/desktop/bridge.ts`) to pin `Clinical-OS v1.0.1` release archives while preserving the zero-bundling `AGPL-3.0-only` consent flow, and matched lowercase `clinical-os listening on` stdout port discovery.
+  - Updated `Posting-Kind` enum from `visit` to `entry | estimate-change | correction`, added optional `X-Clinical-Encounter` tuple trailer (`outpatient | follow-up | inpatient | emergency | consultation`), enforced required objective `body` for `correction` records, and handled Slot 2 `HTTP 403 policy_denied`.
+  - Adapted `/api/doctor` (`ledgers` section + `distro_version` / `kernel_abi_version`), `/api/provider/*`, `/api/sources`, `/api/sources/mounts`, `/api/mcp/*`, `/api/plugins/*`, and `user_message` transcript records to live `v1.0.1` payloads.
+- **Provider Settings Consolidation & Protocol Fixes (`SettingsModal.tsx`, `ProviderProfilesSection.tsx`)**:
+  - Removed the redundant in-memory-only lower provider form and consolidated onto an **Active Model** summary card (with one-click **Save as Profile**) + **Saved Profiles** workflow.
+  - Fixed `snake_case` vs `kebab-case` `ProviderKind` normalization, `probe` `kind` mapping, `label`/`name` round-trip, Save-and-Activate chaining, mutually exclusive API key vs `api_key_env` modes, and explicit `clear_reasoning_effort` / `clear_context_window` clearing.
 
 ## [0.1.0] - 2026-12-19
 
