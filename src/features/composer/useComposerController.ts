@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useActiveThread, useAppDispatch } from '../../state/store';
 import {
+  formatTempMountsPromptSuffix,
+  type PendingTempMount,
+} from '../../state/tempMounts';
+import {
   makeCaseThreadKey,
   makeUnassignedThreadKey,
   parseThreadKey,
@@ -31,6 +35,7 @@ export interface UseComposerControllerOptions {
     sessionId: string,
     scope?: { caseId: string; branch: string },
   ) => void;
+  onCleanupTempMounts?: (threadKey: string) => void;
 }
 
 let turnCounter = 0;
@@ -47,6 +52,7 @@ export function useComposerController({
   defaultReasoningEffort = null,
   onEnsureWorkBranch,
   onSessionRegistered,
+  onCleanupTempMounts,
 }: UseComposerControllerOptions) {
   const dispatch = useAppDispatch();
   const activeThread = useActiveThread();
@@ -161,6 +167,7 @@ export function useComposerController({
         },
         baseUrl,
       );
+      onCleanupTempMounts?.(targetThreadKey);
       dispatch({
         type: 'RESET_THREAD_MESSAGES',
         threadKey: targetThreadKey,
@@ -170,7 +177,7 @@ export function useComposerController({
     } finally {
       setResetting(false);
     }
-  }, [activeThread.key, activeThread.sessionId, baseUrl, dispatch, getApiScope, isStreaming, resetting]);
+  }, [activeThread.key, activeThread.sessionId, baseUrl, dispatch, getApiScope, isStreaming, onCleanupTempMounts, resetting]);
 
   const handleAbort = useCallback(() => {
     if (!activeThread.activeStream) return;
@@ -197,7 +204,8 @@ export function useComposerController({
       return;
     }
 
-    if (!trimmed && readyAttachments.length === 0) return;
+    const pendingTempMountsSnapshot: PendingTempMount[] = activeThread.pendingTempMounts.slice();
+    if (!trimmed && readyAttachments.length === 0 && pendingTempMountsSnapshot.length === 0) return;
 
     setActionError(null);
     setActionNotice(null);
@@ -215,7 +223,16 @@ export function useComposerController({
       return;
     }
 
-    const messageText = trimmed ? rawDraft : '请结合所附观察材料查看。';
+    const messageText = trimmed
+      ? rawDraft
+      : readyAttachments.length > 0
+        ? '请结合所附观察材料查看。'
+        : '请结合临时挂载的只读文件夹查看。';
+    const tempMountAliases = pendingTempMountsSnapshot.map((m) => m.alias);
+    const backendMessage =
+      pendingTempMountsSnapshot.length > 0
+        ? `${messageText}\n\n${formatTempMountsPromptSuffix(pendingTempMountsSnapshot)}`
+        : messageText;
     const pendingSnapshot: PendingAttachment[] = activeThread.pendingAttachments.slice();
     const attachmentsPayload = readyAttachments.length > 0 ? readyAttachments : undefined;
 
@@ -243,6 +260,14 @@ export function useComposerController({
     if (attachmentsPayload) {
       dispatch({ type: 'CLEAR_PENDING_ATTACHMENTS', threadKey: activeThread.key });
     }
+    if (pendingTempMountsSnapshot.length > 0) {
+      dispatch({ type: 'CLEAR_PENDING_TEMP_MOUNTS', threadKey: activeThread.key });
+      dispatch({
+        type: 'ADD_ACTIVE_TEMP_MOUNT_ALIASES',
+        threadKey: targetThreadKey,
+        aliases: tempMountAliases,
+      });
+    }
 
     const turnId = nextId('turn');
     const userMessageId = nextId('user');
@@ -254,6 +279,7 @@ export function useComposerController({
       userMessageId,
       content: messageText,
       attachments: attachmentsPayload,
+      tempMounts: pendingTempMountsSnapshot.length > 0 ? pendingTempMountsSnapshot : undefined,
       baselineBranchHead,
     });
 
@@ -288,7 +314,7 @@ export function useComposerController({
     try {
       await streamChat(
         {
-          message: messageText,
+          message: backendMessage,
           ledger_id: targetCaseId,
           branch: targetBranch,
           session_id: targetSessionId,
@@ -415,6 +441,20 @@ export function useComposerController({
             });
           }
         }
+        if (pendingTempMountsSnapshot.length > 0) {
+          dispatch({
+            type: 'REMOVE_ACTIVE_TEMP_MOUNT_ALIASES',
+            threadKey: currentThreadKey,
+            aliases: tempMountAliases,
+          });
+          for (const mount of pendingTempMountsSnapshot) {
+            dispatch({
+              type: 'ADD_PENDING_TEMP_MOUNT',
+              threadKey: currentThreadKey,
+              mount,
+            });
+          }
+        }
         setActionError(conflictMessage);
       } else {
         const effectiveEffort = reasoningEffortOverride ?? defaultReasoningEffort;
@@ -445,6 +485,7 @@ export function useComposerController({
     activeThread.composerDraft,
     activeThread.key,
     activeThread.pendingAttachments,
+    activeThread.pendingTempMounts,
     activeThread.sessionId,
     baseUrl,
     compacting,
@@ -474,6 +515,7 @@ export function useComposerController({
     hasUploadingAttachment,
     hasErrorAttachment,
     readyAttachmentCount: readyAttachments.length,
+    pendingTempMountCount: activeThread.pendingTempMounts.length,
     setDraft,
     handleSend,
     handleAbort,

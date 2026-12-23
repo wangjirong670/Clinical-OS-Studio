@@ -165,6 +165,7 @@ describe('M2 infra modals and ProviderSetupCard', () => {
             primary: { alias: 'primary', path: 'D:\\Sources', file_count: 5, available: true },
             saved_mounts: [
               { alias: 'cardio', path: 'D:\\Cardio', file_count: 12, available: true },
+              { alias: 'session-tmp-labs-1a2b', path: 'D:\\Labs', file_count: 2, available: true },
             ],
             plugin_mounts: [],
           },
@@ -214,6 +215,9 @@ describe('M2 infra modals and ProviderSetupCard', () => {
     );
 
     expect(await screen.findByText('D:\\Cardio')).toBeInTheDocument();
+    expect(screen.getByText('常驻知识库')).toBeInTheDocument();
+    expect(screen.getByText('临时会话挂载')).toBeInTheDocument();
+    expect(screen.getByText('session-tmp-labs-1a2b')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '选择目录' }));
     await waitFor(() =>

@@ -78,7 +78,11 @@ export function AppShell() {
   };
 
   const handleRefreshCatalog = async () => {
-    await Promise.allSettled([ws.refreshWorkspaceStatus(), ws.refreshSourceFiles()]);
+    await Promise.allSettled([
+      ws.refreshWorkspaceStatus(),
+      ws.refreshSourceFiles(),
+      ws.refreshSourceMounts(),
+    ]);
     setCatalogRefreshNonce((n) => n + 1);
   };
 
@@ -579,6 +583,7 @@ export function AppShell() {
             onSourceMounted={() => void handleRefreshCatalog()}
             onEnsureWorkBranch={ws.ensureWorkBranchForSend}
             onSessionRegistered={ws.registerSessionId}
+            onCleanupTempMounts={(threadKey) => ws.cleanupThreadTempMounts(threadKey, ws.baseUrl)}
           />
         </div>
       </main>
@@ -623,9 +628,11 @@ export function AppShell() {
             caseId={ws.activeCaseId}
             baseUrl={ws.baseUrl}
             sourceFiles={ws.sourceFiles}
+            sourceMounts={ws.sourceMounts}
             attachments={observationAttachments}
             jumpTarget={sourceJumpTarget}
             onOpenMountsModal={() => setSourcesMountsOpen(true)}
+            onRemoveMount={policy.lockSourceMounts ? undefined : ws.removeSourceMountAndSync}
           />
         }
       />

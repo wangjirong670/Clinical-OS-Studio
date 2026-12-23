@@ -5,6 +5,7 @@ import type {
   PreviewResponse,
 } from '../transport/types';
 import type { AckBinding } from './gate';
+import type { PendingTempMount } from './tempMounts';
 
 export type ThreadKey = string;
 
@@ -73,6 +74,7 @@ export interface UserThreadMessage {
   kind: 'user';
   content: string;
   attachments?: ChatAttachmentRef[];
+  tempMounts?: PendingTempMount[];
   timestamp?: string;
 }
 
@@ -148,6 +150,8 @@ export interface ThreadState {
   activeStream: ActiveStreamState | null;
   composerDraft: string;
   pendingAttachments: PendingAttachment[];
+  pendingTempMounts: PendingTempMount[];
+  activeTempMountAliases: string[];
   usage: UsageSnapshot | null;
   branchHead: string | null;
   preview: PreviewResponse | null;

@@ -1,4 +1,4 @@
-import { ArrowDown, ChevronDown, ChevronRight, Paperclip } from 'lucide-react';
+import { ArrowDown, ChevronDown, ChevronRight, FolderOpen, Paperclip } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getBrandingConfig } from '../../config/branding';
 import { formatBranchHumanLabel } from '../../state/branching';
@@ -201,6 +201,35 @@ export function ChatStream({
                           lineHeight: 'var(--line-height-ui)',
                         }}
                       >
+                        {msg.tempMounts && msg.tempMounts.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {msg.tempMounts.map((mount) => (
+                              <span
+                                key={mount.alias}
+                                title={`${mount.path}\n@source:${mount.alias}/`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px]"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  border: '1px solid var(--border-hairline)',
+                                  borderRadius: 'var(--radius-sm)',
+                                  color: 'var(--ink-secondary)',
+                                }}
+                              >
+                                <FolderOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span className="max-w-[160px] truncate">{mount.displayName}</span>
+                                <span
+                                  className="rounded px-1 py-0.5 text-[10px]"
+                                  style={{
+                                    backgroundColor: 'var(--color-pure-bg)',
+                                    color: 'var(--color-pure)',
+                                  }}
+                                >
+                                  只读目录
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         {msg.attachments && msg.attachments.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
                             {msg.attachments.map((att) => {

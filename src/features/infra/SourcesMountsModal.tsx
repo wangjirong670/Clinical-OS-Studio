@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, FolderOpen, Lock, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { isTempMountAlias } from '../../state/tempMounts';
 import { addSourceMount, listSourceMounts, removeSourceMount } from '../../transport/sources';
 import type { MountEntry, MountsResponse } from '../../transport/types';
 import { InfraModal } from './InfraModal';
@@ -245,17 +246,44 @@ export function SourcesMountsModal({
             mounts.saved_mounts.length === 0 &&
             mounts.plugin_mounts.length === 0) ? (
           <p className="infra-section-desc">尚未挂载任何只读资料目录。</p>
-        ) : (
-          <ul className="infra-list">
-            {mounts.primary && renderMountRow(mounts.primary, { badge: '主源' })}
-            {mounts.saved_mounts.map((entry) =>
-              renderMountRow(entry, { removable: true, badge: '自定义挂载' }),
-            )}
-            {mounts.plugin_mounts.map((entry) =>
-              renderMountRow(entry, { badge: '插件自带' }),
-            )}
-          </ul>
-        )}
+        ) : (() => {
+          const permanentSaved = mounts.saved_mounts.filter((m) => !isTempMountAlias(m.alias));
+          const tempSaved = mounts.saved_mounts.filter((m) => isTempMountAlias(m.alias));
+          const hasPermanent =
+            Boolean(mounts.primary) || permanentSaved.length > 0 || mounts.plugin_mounts.length > 0;
+          return (
+            <div className="flex flex-col gap-3">
+              {hasPermanent && (
+                <div className="flex flex-col gap-1.5" aria-label="常驻知识库">
+                  <p className="text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                    常驻知识库
+                  </p>
+                  <ul className="infra-list">
+                    {mounts.primary && renderMountRow(mounts.primary, { badge: '主源' })}
+                    {permanentSaved.map((entry) =>
+                      renderMountRow(entry, { removable: true, badge: '自定义挂载' }),
+                    )}
+                    {mounts.plugin_mounts.map((entry) =>
+                      renderMountRow(entry, { badge: '插件自带' }),
+                    )}
+                  </ul>
+                </div>
+              )}
+              {tempSaved.length > 0 && (
+                <div className="flex flex-col gap-1.5" aria-label="临时会话挂载">
+                  <p className="text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                    临时会话挂载
+                  </p>
+                  <ul className="infra-list">
+                    {tempSaved.map((entry) =>
+                      renderMountRow(entry, { removable: true, badge: '临时' }),
+                    )}
+                  </ul>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </section>
     </InfraModal>
   );

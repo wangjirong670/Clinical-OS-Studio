@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../../App';
 
@@ -208,6 +208,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
   it('mounts folder as read-only source in Tauri desktop, opens SourcesMountsModal in browser, and rejects directory drop with guidance', async () => {
     const mountBodies: Array<Record<string, unknown>> = [];
     const folderUploadHits: string[] = [];
+    let savedMounts: Array<{ alias: string; available: boolean; file_count: number; path: string }> = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
@@ -224,30 +225,26 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
       if (url.endsWith('/api/sources/mounts') && init?.method === 'GET') {
         return jsonResponse({
           ok: true,
-          mounts: { primary: null, saved_mounts: [], plugin_mounts: [] },
+          mounts: { primary: null, saved_mounts: savedMounts, plugin_mounts: [] },
         });
       }
       if (url.endsWith('/api/sources/mounts') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>;
         mountBodies.push(body);
+        const mountedAlias = String(body.alias || 'guidelines');
+        const entry = {
+          alias: mountedAlias,
+          available: true,
+          file_count: 3,
+          path: String(body.path),
+        };
+        savedMounts = [...savedMounts, entry];
         return jsonResponse({
           ok: true,
-          mount: {
-            alias: 'guidelines',
-            available: true,
-            file_count: 3,
-            path: String(body.path),
-          },
+          mount: entry,
           mounts: {
             primary: null,
-            saved_mounts: [
-              {
-                alias: 'guidelines',
-                available: true,
-                file_count: 3,
-                path: String(body.path),
-              },
-            ],
+            saved_mounts: savedMounts,
             plugin_mounts: [],
           },
         });
@@ -285,7 +282,7 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
     expect(folderUploadHits).toHaveLength(0);
     unmount();
 
-    // 2) Tauri desktop mode -> calls pickDirectory -> POST /api/sources/mounts -> inserts @source:alias/
+    // 2) Tauri desktop mode -> calls pickDirectory -> POST /api/sources/mounts (session-tmp-*) -> renders capsule without touching draft text
     const bridge = await import('../../../desktop/bridge');
     vi.spyOn(bridge, 'isTauriDesktop').mockReturnValue(true);
     vi.spyOn(bridge, 'getManagedBackendStatus').mockResolvedValue({
@@ -304,10 +301,15 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
 
     await waitFor(() => {
       expect(pickSpy).toHaveBeenCalledWith('选择要只读挂载的资料文件夹');
-      expect(mountBodies).toEqual([{ path: 'D:\\clinical\\guidelines' }]);
+      expect(mountBodies).toHaveLength(1);
     });
-    expect(await screen.findByLabelText('消息输入框')).toHaveValue('@source:guidelines/');
-    expect(await screen.findByRole('status')).toHaveTextContent('已只读挂载资料目录「guidelines」');
+    expect(mountBodies[0]?.path).toBe('D:\\clinical\\guidelines');
+    expect(String(mountBodies[0]?.alias)).toMatch(/^session-tmp-guidelines-[0-9a-f]{4}$/);
+    expect(await screen.findByLabelText('消息输入框')).toHaveValue('');
+    const strip = await screen.findByLabelText('待发送观察附件');
+    expect(within(strip).getByText('guidelines')).toBeInTheDocument();
+    expect(within(strip).getByText('临时')).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent('已挂载临时只读文件夹「guidelines」');
     expect(folderUploadHits).toHaveLength(0);
   });
 
@@ -479,5 +481,219 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
     expect(uploadedUrls[0]).toMatch(/filename=report\.pdf$/);
     const strip = await screen.findByLabelText('待发送观察附件');
     expect(within(strip).getByText('report.pdf')).toBeInTheDocument();
+  });
+
+  it('handles native desktop drag-drop for directories (temp capsule + TOCTOU-safe cleanup on reset) and files (attachment upload)', async () => {
+    const bridge = await import('../../../desktop/bridge');
+    vi.spyOn(bridge, 'isTauriDesktop').mockReturnValue(true);
+    vi.spyOn(bridge, 'getManagedBackendStatus').mockResolvedValue({
+      managed: true,
+      url: 'http://127.0.0.1:3000',
+      pid: 2222,
+      bin_path: null,
+      error: null,
+    });
+
+    let dropHandler: ((paths: string[]) => void) | null = null;
+    vi.spyOn(bridge, 'listenNativeDragDrop').mockImplementation(async (handlers) => {
+      dropHandler = handlers.onDrop;
+      return () => {};
+    });
+    vi.spyOn(bridge, 'inspectDroppedPath').mockImplementation(async (p) => {
+      if (p.endsWith('labs-dir')) {
+        return { kind: 'directory', path: p, name: 'labs-dir' };
+      }
+      return {
+        kind: 'file',
+        path: p,
+        name: 'ecg.png',
+        bytes: [137, 80, 78, 71],
+      };
+    });
+
+    let savedMounts: Array<{ alias: string; available: boolean; file_count: number; path: string }> = [
+      { alias: 'session-tmp-orphan-abcd', available: true, file_count: 1, path: 'D:\\old\\orphan' },
+    ];
+    const deletedAliases: string[] = [];
+    const uploadedAttachments: string[] = [];
+    let chatBody: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
+      if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, configured: false, files: [] });
+      if (url.endsWith('/api/workspace/status')) return jsonResponse({ ok: true, plugins: [] });
+      if (url.endsWith('/api/sources/mounts') && method === 'GET') {
+        return jsonResponse({
+          ok: true,
+          mounts: { primary: null, saved_mounts: savedMounts, plugin_mounts: [] },
+        });
+      }
+      if (url.endsWith('/api/sources/mounts') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { path: string; alias: string };
+        const entry = { alias: body.alias, available: true, file_count: 4, path: body.path };
+        savedMounts = [...savedMounts, entry];
+        return jsonResponse({
+          ok: true,
+          mount: entry,
+          mounts: { primary: null, saved_mounts: savedMounts, plugin_mounts: [] },
+        });
+      }
+      if (url.includes('/api/sources/mounts/') && method === 'DELETE') {
+        const alias = decodeURIComponent(url.split('/api/sources/mounts/')[1]!);
+        deletedAliases.push(alias);
+        savedMounts = savedMounts.filter((m) => m.alias !== alias);
+        return jsonResponse({
+          ok: true,
+          alias,
+          removed_path: '',
+          mounts: { primary: null, saved_mounts: savedMounts, plugin_mounts: [] },
+        });
+      }
+      if (url.includes('/api/attachments?filename=') && method === 'POST') {
+        uploadedAttachments.push(url);
+        return jsonResponse({
+          id: 'sha-ecg.png',
+          filename: 'ecg.png',
+          mime_type: 'image/png',
+          sha256: 'sha-ecg',
+          bytes: 4,
+          kind: 'image',
+          url: '/api/attachments/sha-ecg.png',
+        });
+      }
+      if (url.endsWith('/api/chat') && method === 'POST') {
+        chatBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return sseResponse([
+          { type: 'content_delta', text: '已查阅该临时目录。' },
+          { type: 'done' },
+        ]);
+      }
+      if (url.endsWith('/api/reset') && method === 'POST') {
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({ ok: false, error: `Unexpected ${method} ${url}` }, 404);
+    });
+
+    render(<App />);
+    // Orphan cleanup on startup
+    await waitFor(() => expect(deletedAliases).toContain('session-tmp-orphan-abcd'));
+    await waitFor(() => expect(dropHandler).not.toBeNull());
+
+    // Native drop directory + file together
+    await act(async () => {
+      dropHandler!(['D:\\clinical\\labs-dir', 'D:\\clinical\\ecg.png']);
+    });
+
+    const strip = await screen.findByLabelText('待发送观察附件');
+    expect(within(strip).getByText('labs-dir')).toBeInTheDocument();
+    expect(within(strip).getByText('临时')).toBeInTheDocument();
+    await waitFor(() => expect(uploadedAttachments).toHaveLength(1));
+    expect(uploadedAttachments[0]).toMatch(/filename=ecg\.png$/);
+    const mountedAlias = savedMounts.find((m) => m.path === 'D:\\clinical\\labs-dir')!.alias;
+    expect(mountedAlias).toMatch(/^session-tmp-labs-dir-[0-9a-f]{4}$/);
+
+    // Input text stays completely clean (no @source: injected)
+    const textarea = screen.getByLabelText('消息输入框');
+    expect(textarea).toHaveValue('');
+
+    // Send message -> capsule clears immediately, user bubble shows clean text + read-only tag,
+    // backend prompt carries @source:<alias>/, and mount is NOT deleted yet (protects TOCTOU)
+    fireEvent.change(textarea, { target: { value: '请帮我核对化验单' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+
+    await waitFor(() => expect(chatBody).not.toBeNull());
+    expect(String(chatBody!.message)).toContain(`@source:${mountedAlias}/`);
+    expect(await screen.findByText('已查阅该临时目录。')).toBeInTheDocument();
+    expect(screen.queryByTestId(`temp-mount-capsule-${mountedAlias}`)).not.toBeInTheDocument();
+    expect(screen.getByText('请帮我核对化验单')).toBeInTheDocument();
+    expect(screen.getByText('只读目录')).toBeInTheDocument();
+    expect(deletedAliases).not.toContain(mountedAlias);
+
+    // Reset session -> automatically DELETEs the active temp mount
+    fireEvent.change(textarea, { target: { value: '/reset' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await waitFor(() => expect(deletedAliases).toContain(mountedAlias));
+  });
+
+  it('syncs removal from SourcesMountsModal immediately back to composer temp mount capsules', async () => {
+    const bridge = await import('../../../desktop/bridge');
+    vi.spyOn(bridge, 'isTauriDesktop').mockReturnValue(true);
+    vi.spyOn(bridge, 'getManagedBackendStatus').mockResolvedValue({
+      managed: true,
+      url: 'http://127.0.0.1:3000',
+      pid: 3333,
+      bin_path: null,
+      error: null,
+    });
+    vi.spyOn(bridge, 'pickDirectory').mockResolvedValue('D:\\clinical\\sync-demo');
+
+    let savedMounts: Array<{ alias: string; available: boolean; file_count: number; path: string }> = [
+      { alias: 'cardio', available: true, file_count: 5, path: 'D:\\refs\\cardio' },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/api/health')) return jsonResponse(makeMockHealth());
+      if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
+      if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
+      if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
+      if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, configured: false, files: [] });
+      if (url.endsWith('/api/workspace/status')) return jsonResponse({ ok: true, plugins: [] });
+      if (url.endsWith('/api/sources/mounts') && method === 'GET') {
+        return jsonResponse({
+          ok: true,
+          mounts: { primary: null, saved_mounts: savedMounts, plugin_mounts: [] },
+        });
+      }
+      if (url.endsWith('/api/sources/mounts') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { path: string; alias: string };
+        const entry = { alias: body.alias, available: true, file_count: 2, path: body.path };
+        savedMounts = [...savedMounts, entry];
+        return jsonResponse({
+          ok: true,
+          mount: entry,
+          mounts: { primary: null, saved_mounts: savedMounts, plugin_mounts: [] },
+        });
+      }
+      if (url.includes('/api/sources/mounts/') && method === 'DELETE') {
+        const alias = decodeURIComponent(url.split('/api/sources/mounts/')[1]!);
+        savedMounts = savedMounts.filter((m) => m.alias !== alias);
+        return jsonResponse({
+          ok: true,
+          alias,
+          removed_path: '',
+          mounts: { primary: null, saved_mounts: savedMounts, plugin_mounts: [] },
+        });
+      }
+      return jsonResponse({ ok: false, error: `Unexpected ${method} ${url}` }, 404);
+    });
+
+    render(<App />);
+    const plusBtn = await screen.findByRole('button', { name: '添加观察附件' });
+    fireEvent.click(plusBtn);
+    fireEvent.click(screen.getByRole('menuitem', { name: '挂载文件夹（只读真源）' }));
+
+    const strip = await screen.findByLabelText('待发送观察附件');
+    expect(within(strip).getByText('sync-demo')).toBeInTheDocument();
+    const tempAlias = savedMounts.find((m) => m.path === 'D:\\clinical\\sync-demo')!.alias;
+
+    // Open SourcesMountsModal and verify separate sections
+    fireEvent.click(screen.getByRole('button', { name: '知识库' }));
+    const dialog = await screen.findByRole('dialog', { name: '知识库挂载' });
+    expect(await within(dialog).findByText('常驻知识库')).toBeInTheDocument();
+    expect(await within(dialog).findByText('临时会话挂载')).toBeInTheDocument();
+    expect(within(dialog).getByText(tempAlias)).toBeInTheDocument();
+
+    // Remove temp mount from modal -> capsule above composer disappears synchronously
+    fireEvent.click(within(dialog).getByRole('button', { name: `卸载 ${tempAlias}` }));
+    await waitFor(() => {
+      expect(screen.queryByTestId(`temp-mount-capsule-${tempAlias}`)).not.toBeInTheDocument();
+    });
   });
 });

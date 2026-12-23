@@ -22,9 +22,15 @@ import { ContextRing } from '../../components/ContextRing';
 import { ReasoningEffortCapsule } from '../../components/ReasoningEffortCapsule';
 import { aggregateSessionUsage } from '../../state/usage';
 import { getPolicyConfig, type ComposerSkillChip } from '../../config/policy';
-import { isTauriDesktop, pickDirectory } from '../../desktop/bridge';
-import { useActiveThread } from '../../state/store';
-import { addSourceMount } from '../../transport/sources';
+import {
+  inspectDroppedPath,
+  isTauriDesktop,
+  listenNativeDragDrop,
+  pickDirectory,
+} from '../../desktop/bridge';
+import { useActiveThread, useAppDispatch } from '../../state/store';
+import { buildTempMountAlias, extractDisplayNameFromPath } from '../../state/tempMounts';
+import { addSourceMount, removeSourceMount } from '../../transport/sources';
 import type {
   BranchInfo,
   ProviderKind,
@@ -71,6 +77,7 @@ export interface ComposerProps {
     sessionId: string,
     scope?: { caseId: string; branch: string },
   ) => void;
+  onCleanupTempMounts?: (threadKey: string) => void;
 }
 
 interface ActiveTrigger {
@@ -167,11 +174,13 @@ export function Composer({
   onSourceMounted,
   onEnsureWorkBranch,
   onSessionRegistered,
+  onCleanupTempMounts,
 }: ComposerProps) {
   const isInputLocked = disabledReadOnly || disabledArchived;
   const [effortOverride, setEffortOverride] = useState<ReasoningEffort | null>(null);
   const [localCatalogNonce, setLocalCatalogNonce] = useState(0);
   const isAnthropic = provider === 'anthropic-messages';
+  const dispatch = useAppDispatch();
   const activeThread = useActiveThread();
   const composer = useComposerController({
     baseUrl,
@@ -181,6 +190,7 @@ export function Composer({
     defaultReasoningEffort,
     onEnsureWorkBranch,
     onSessionRegistered,
+    onCleanupTempMounts,
   });
 
   const attachments = useAttachmentManager(baseUrl);
@@ -480,6 +490,101 @@ export function Composer({
     e.target.value = '';
   };
 
+  const mountTempDirectory = async (dirPath: string, explicitName?: string) => {
+    const displayName = explicitName?.trim() || extractDisplayNameFromPath(dirPath);
+    const alias = buildTempMountAlias(displayName);
+    const res = await addSourceMount({ path: dirPath, alias }, baseUrl);
+    dispatch({
+      type: 'ADD_PENDING_TEMP_MOUNT',
+      threadKey: activeThread.key,
+      mount: {
+        alias: res.mount.alias,
+        displayName,
+        path: res.mount.path || dirPath,
+      },
+    });
+    setLocalCatalogNonce((n) => n + 1);
+    onSourceMounted?.();
+    setModelSwitchNotice(`已挂载临时只读文件夹「${displayName}」，仅本条消息引用`);
+  };
+
+  const handleRemoveTempMount = async (alias: string) => {
+    dispatch({
+      type: 'REMOVE_PENDING_TEMP_MOUNT',
+      threadKey: activeThread.key,
+      alias,
+    });
+    try {
+      await removeSourceMount(alias, baseUrl);
+    } catch {
+      // Ignore 404 or already-removed mounts
+    }
+    setLocalCatalogNonce((n) => n + 1);
+    onSourceMounted?.();
+  };
+
+  const nativeDropCallbacksRef = useRef({
+    isInputLocked,
+    mountTempDirectory,
+    enqueueSingleFile: attachments.enqueueSingleFile,
+  });
+  nativeDropCallbacksRef.current = {
+    isInputLocked,
+    mountTempDirectory,
+    enqueueSingleFile: attachments.enqueueSingleFile,
+  };
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    void listenNativeDragDrop({
+      onEnter: () => {
+        if (nativeDropCallbacksRef.current.isInputLocked) return;
+        setIsDraggingOver(true);
+      },
+      onLeave: () => {
+        setIsDraggingOver(false);
+      },
+      onDrop: (paths) => {
+        setIsDraggingOver(false);
+        if (nativeDropCallbacksRef.current.isInputLocked) return;
+        setDropError(null);
+        void (async () => {
+          for (const rawPath of paths) {
+            try {
+              const info = await inspectDroppedPath(rawPath);
+              if (info.kind === 'directory') {
+                await nativeDropCallbacksRef.current.mountTempDirectory(info.path, info.name);
+              } else {
+                const blob = new Blob([new Uint8Array(info.bytes)]);
+                nativeDropCallbacksRef.current.enqueueSingleFile(blob, info.name);
+              }
+            } catch (err) {
+              setDropError(
+                err instanceof Error && err.message
+                  ? `拖入内容处理失败：${err.message}`
+                  : '拖入内容处理失败，请改用「+」选择文件或文件夹',
+              );
+            }
+          }
+        })();
+      },
+    }).then((cleanup) => {
+      if (disposed) {
+        cleanup();
+      } else {
+        unlisten = cleanup;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   const handleMountFolderClick = async () => {
     setAttachMenuOpen(false);
     setDropError(null);
@@ -490,25 +595,7 @@ export function Composer({
     try {
       const selectedPath = await pickDirectory('选择要只读挂载的资料文件夹');
       if (!selectedPath) return;
-      const res = await addSourceMount({ path: selectedPath }, baseUrl);
-      const token = `@source:${res.mount.alias}/`;
-      const existing = composer.draft;
-      const sep = existing.length > 0 && !/\s$/.test(existing) ? ' ' : '';
-      const nextDraft = `${existing}${sep}${token}`;
-      composer.setDraft(nextDraft);
-      setCursorPos(nextDraft.length);
-      setLocalCatalogNonce((n) => n + 1);
-      onSourceMounted?.();
-      setModelSwitchNotice(`已只读挂载资料目录「${res.mount.alias}」，已插入 ${token}`);
-      queueMicrotask(() => {
-        const el = textareaRef.current;
-        if (el) {
-          el.focus();
-          if (typeof el.setSelectionRange === 'function') {
-            el.setSelectionRange(nextDraft.length, nextDraft.length);
-          }
-        }
-      });
+      await mountTempDirectory(selectedPath);
     } catch (err) {
       setDropError(
         err instanceof Error && err.message
@@ -848,9 +935,11 @@ export function Composer({
         <AttachmentStrip
           baseUrl={baseUrl}
           attachments={attachments.pendingAttachments}
+          tempMounts={activeThread.pendingTempMounts}
           inputModalities={inputModalities}
           onRetry={attachments.retryAttachment}
           onRemove={attachments.removeAttachment}
+          onRemoveTempMount={(alias) => void handleRemoveTempMount(alias)}
         />
 
         <textarea

@@ -7,13 +7,15 @@ import {
   File,
   FolderPlus,
   Image as ImageIcon,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CustomSelect } from '../../components/CustomSelect';
+import { isTempMountAlias } from '../../state/tempMounts';
 import { getAttachmentUrl } from '../../transport/attachments';
 import { getSourceContext } from '../../transport/sources';
-import type { SourceContextResponse } from '../../transport/types';
+import type { SourceContextResponse, SourceMountsOverview } from '../../transport/types';
 import './archive.css';
 
 export interface SourceJumpTarget {
@@ -34,9 +36,11 @@ export interface ObservationAttachmentItem {
 export interface SourceObservationPanelProps {
   caseId: string | null;
   sourceFiles: string[];
+  sourceMounts?: SourceMountsOverview | null;
   attachments: ObservationAttachmentItem[];
   jumpTarget?: SourceJumpTarget | null;
   onOpenMountsModal?: () => void;
+  onRemoveMount?: (alias: string) => Promise<void> | void;
   baseUrl?: string;
 }
 
@@ -66,9 +70,11 @@ function computeWindowForLine(line: number | undefined): { startLine: number; en
 export function SourceObservationPanel({
   caseId,
   sourceFiles,
+  sourceMounts = null,
   attachments,
   jumpTarget = null,
   onOpenMountsModal,
+  onRemoveMount,
   baseUrl,
 }: SourceObservationPanelProps) {
   const [selectedPath, setSelectedPath] = useState<string>('');
@@ -218,6 +224,101 @@ export function SourceObservationPanel({
             </button>
           )}
         </div>
+
+        {sourceMounts &&
+          (sourceMounts.primary ||
+            sourceMounts.saved_mounts.length > 0 ||
+            sourceMounts.plugin_mounts.length > 0) && (() => {
+            const permanentSaved = sourceMounts.saved_mounts.filter(
+              (m) => !isTempMountAlias(m.alias),
+            );
+            const tempSaved = sourceMounts.saved_mounts.filter((m) =>
+              isTempMountAlias(m.alias),
+            );
+            const hasPermanent =
+              Boolean(sourceMounts.primary) ||
+              permanentSaved.length > 0 ||
+              sourceMounts.plugin_mounts.length > 0;
+            return (
+              <div className="space-y-2 border-t pt-2.5 text-[11px]" style={{ borderColor: 'var(--border-subtle)' }}>
+                {hasPermanent && (
+                  <div className="space-y-1">
+                    <p className="font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                      常驻知识库
+                    </p>
+                    <ul className="space-y-1">
+                      {sourceMounts.primary && (
+                        <li className="flex items-center justify-between gap-2 archive-muted">
+                          <span className="truncate font-mono">{sourceMounts.primary.alias}</span>
+                          <span className="shrink-0">主源</span>
+                        </li>
+                      )}
+                      {permanentSaved.map((m) => (
+                        <li key={m.alias} className="flex items-center justify-between gap-2">
+                          <span className="truncate font-mono" style={{ color: 'var(--ink-primary)' }}>
+                            {m.alias}
+                          </span>
+                          {onRemoveMount && (
+                            <button
+                              type="button"
+                              aria-label={`卸载 ${m.alias}`}
+                              onClick={() => void onRemoveMount(m.alias)}
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 archive-muted hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                      {sourceMounts.plugin_mounts.map((m) => (
+                        <li key={`plugin-${m.alias}`} className="flex items-center justify-between gap-2 archive-muted">
+                          <span className="truncate font-mono">{m.alias}</span>
+                          <span className="shrink-0">插件</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {tempSaved.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                      临时会话挂载
+                    </p>
+                    <ul className="space-y-1">
+                      {tempSaved.map((m) => (
+                        <li key={m.alias} className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate font-mono" style={{ color: 'var(--ink-primary)' }}>
+                              {m.alias}
+                            </span>
+                            <span
+                              className="shrink-0 rounded px-1 py-0.5 text-[10px]"
+                              style={{
+                                backgroundColor: 'var(--color-pure-bg)',
+                                color: 'var(--color-pure)',
+                              }}
+                            >
+                              临时
+                            </span>
+                          </div>
+                          {onRemoveMount && (
+                            <button
+                              type="button"
+                              aria-label={`卸载 ${m.alias}`}
+                              onClick={() => void onRemoveMount(m.alias)}
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 archive-muted hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
         {fileOptions.length === 0 ? (
           <div className="space-y-2 py-2 text-xs leading-relaxed archive-muted">

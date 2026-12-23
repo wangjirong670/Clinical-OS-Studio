@@ -8,6 +8,7 @@ import type {
   VerifyReport,
 } from '../transport/types';
 import { extractAckBinding, isAckValid } from './gate';
+import type { PendingTempMount } from './tempMounts';
 import {
   makeUnassignedThreadKey,
   parseThreadKey,
@@ -31,6 +32,8 @@ export function createEmptyThreadState(key: ThreadKey, sessionId: string | null 
     activeStream: null,
     composerDraft: '',
     pendingAttachments: [],
+    pendingTempMounts: [],
+    activeTempMountAliases: [],
     usage: null,
     branchHead: null,
     preview: null,
@@ -69,6 +72,12 @@ export type AppAction =
     }
   | { type: 'REMOVE_PENDING_ATTACHMENT'; threadKey: ThreadKey; localId: string }
   | { type: 'CLEAR_PENDING_ATTACHMENTS'; threadKey: ThreadKey }
+  | { type: 'ADD_PENDING_TEMP_MOUNT'; threadKey: ThreadKey; mount: PendingTempMount }
+  | { type: 'REMOVE_PENDING_TEMP_MOUNT'; threadKey: ThreadKey; alias: string }
+  | { type: 'CLEAR_PENDING_TEMP_MOUNTS'; threadKey: ThreadKey }
+  | { type: 'ADD_ACTIVE_TEMP_MOUNT_ALIASES'; threadKey: ThreadKey; aliases: string[] }
+  | { type: 'REMOVE_ACTIVE_TEMP_MOUNT_ALIASES'; threadKey: ThreadKey; aliases: string[] }
+  | { type: 'SYNC_TEMP_MOUNTS_WITH_SERVER'; validAliases: string[] }
   | {
       type: 'START_TURN';
       threadKey: ThreadKey;
@@ -76,6 +85,7 @@ export type AppAction =
       userMessageId: string;
       content: string;
       attachments?: ChatAttachmentRef[];
+      tempMounts?: PendingTempMount[];
       baselineBranchHead: string | null;
       startedAt?: number;
     }
@@ -671,6 +681,16 @@ export function appReducer(state: AppState, action: AppAction): AppState {
               base.pendingAttachments.length > 0
                 ? base.pendingAttachments
                 : targetThread.pendingAttachments,
+            pendingTempMounts:
+              base.pendingTempMounts.length > 0
+                ? base.pendingTempMounts
+                : targetThread.pendingTempMounts,
+            activeTempMountAliases: Array.from(
+              new Set([
+                ...targetThread.activeTempMountAliases,
+                ...base.activeTempMountAliases,
+              ]),
+            ),
             activeStream: base.activeStream ?? targetThread.activeStream,
             usage: base.usage ?? targetThread.usage,
             branchHead: base.branchHead ?? targetThread.branchHead,
@@ -736,6 +756,80 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }));
     }
 
+    case 'ADD_PENDING_TEMP_MOUNT': {
+      return updateThread(state, action.threadKey, (thread) => {
+        if (thread.pendingTempMounts.some((m) => m.alias === action.mount.alias)) {
+          return thread;
+        }
+        return {
+          ...thread,
+          pendingTempMounts: [...thread.pendingTempMounts, action.mount],
+        };
+      });
+    }
+
+    case 'REMOVE_PENDING_TEMP_MOUNT': {
+      return updateThread(state, action.threadKey, (thread) => {
+        const next = thread.pendingTempMounts.filter((m) => m.alias !== action.alias);
+        return next.length === thread.pendingTempMounts.length
+          ? thread
+          : { ...thread, pendingTempMounts: next };
+      });
+    }
+
+    case 'CLEAR_PENDING_TEMP_MOUNTS': {
+      return updateThread(state, action.threadKey, (thread) =>
+        thread.pendingTempMounts.length === 0
+          ? thread
+          : { ...thread, pendingTempMounts: [] },
+      );
+    }
+
+    case 'ADD_ACTIVE_TEMP_MOUNT_ALIASES': {
+      if (action.aliases.length === 0) return state;
+      return updateThread(state, action.threadKey, (thread) => {
+        const next = Array.from(
+          new Set([...thread.activeTempMountAliases, ...action.aliases]),
+        );
+        return next.length === thread.activeTempMountAliases.length
+          ? thread
+          : { ...thread, activeTempMountAliases: next };
+      });
+    }
+
+    case 'REMOVE_ACTIVE_TEMP_MOUNT_ALIASES': {
+      if (action.aliases.length === 0) return state;
+      const toRemove = new Set(action.aliases);
+      return updateThread(state, action.threadKey, (thread) => {
+        const next = thread.activeTempMountAliases.filter((a) => !toRemove.has(a));
+        return next.length === thread.activeTempMountAliases.length
+          ? thread
+          : { ...thread, activeTempMountAliases: next };
+      });
+    }
+
+    case 'SYNC_TEMP_MOUNTS_WITH_SERVER': {
+      const valid = new Set(action.validAliases);
+      let changed = false;
+      const nextThreads: Record<ThreadKey, ThreadState> = { ...state.threads };
+      for (const [key, thread] of Object.entries(state.threads)) {
+        const nextPending = thread.pendingTempMounts.filter((m) => valid.has(m.alias));
+        const nextActive = thread.activeTempMountAliases.filter((a) => valid.has(a));
+        if (
+          nextPending.length !== thread.pendingTempMounts.length ||
+          nextActive.length !== thread.activeTempMountAliases.length
+        ) {
+          changed = true;
+          nextThreads[key] = {
+            ...thread,
+            pendingTempMounts: nextPending,
+            activeTempMountAliases: nextActive,
+          };
+        }
+      }
+      return changed ? { ...state, threads: nextThreads } : state;
+    }
+
     case 'START_TURN': {
       const startedAt = action.startedAt ?? Date.now();
       return updateThread(state, action.threadKey, (thread) => ({
@@ -752,6 +846,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
             kind: 'user',
             content: action.content,
             attachments: action.attachments,
+            ...(action.tempMounts && action.tempMounts.length > 0
+              ? { tempMounts: action.tempMounts }
+              : {}),
           },
           {
             id: action.turnId,
@@ -1164,6 +1261,8 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         sessionId: null,
         activeStream: null,
         messages: [],
+        pendingTempMounts: [],
+        activeTempMountAliases: [],
         usage: null,
       }));
     }

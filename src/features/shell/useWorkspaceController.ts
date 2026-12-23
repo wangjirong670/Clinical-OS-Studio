@@ -16,6 +16,7 @@ import {
 } from '../../desktop/bridge';
 import { makeDraftBranchName, pickDefaultWorkBranch } from '../../state/branching';
 import { useAppDispatch, useAppState } from '../../state/store';
+import { isTempMountAlias } from '../../state/tempMounts';
 import { makeCaseThreadKey, makeUnassignedThreadKey } from '../../state/types';
 import {
   createBranch,
@@ -26,7 +27,13 @@ import {
 } from '../../transport/ledgers';
 import { ApiError, checkHealth } from '../../transport/client';
 import { deleteSession, getSession, listSessions, restoreSession } from '../../transport/sessions';
-import { getProviderConfig, getWorkspaceStatus, listSources } from '../../transport/sources';
+import {
+  getProviderConfig,
+  getWorkspaceStatus,
+  listSourceMounts,
+  listSources,
+  removeSourceMount,
+} from '../../transport/sources';
 import { activateProviderProfile, listProviderProfiles } from '../../transport/system';
 import {
   formatTranscriptToMarkdown,
@@ -44,6 +51,7 @@ import type {
   ProviderProfileView,
   SessionRecord,
   SessionScope,
+  SourceMountsOverview,
   WorkspaceStatus,
 } from '../../transport/types';
 
@@ -91,9 +99,13 @@ export function useWorkspaceController() {
   const appState = useAppState();
   const threadsRef = useRef(appState.threads);
   threadsRef.current = appState.threads;
+  const activeThreadKeyRef = useRef(appState.activeThreadKey);
+  activeThreadKeyRef.current = appState.activeThreadKey;
 
   const isDesktop = isTauriDesktop();
   const [baseUrl, setBaseUrl] = useState<string>(() => resolveBaseUrl());
+  const baseUrlRef = useRef(baseUrl);
+  baseUrlRef.current = baseUrl;
   const [managedBackend, setManagedBackend] = useState<ManagedBackendStatus | null>(null);
   const [usingManagedBackend, setUsingManagedBackend] = useState<boolean>(
     () => isDesktop && !getStoredBaseUrlOverride(),
@@ -106,6 +118,149 @@ export function useWorkspaceController() {
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [workspaceStatus, setWorkspaceStatus] = useState<WorkspaceStatus | null>(null);
   const [sourceFiles, setSourceFiles] = useState<string[]>([]);
+  const [sourceMounts, setSourceMounts] = useState<SourceMountsOverview | null>(null);
+
+  const collectTrackedTempMountAliases = useCallback((): Set<string> => {
+    const tracked = new Set<string>();
+    for (const thread of Object.values(threadsRef.current)) {
+      for (const m of thread.pendingTempMounts) {
+        if (isTempMountAlias(m.alias)) tracked.add(m.alias);
+      }
+      for (const alias of thread.activeTempMountAliases) {
+        if (isTempMountAlias(alias)) tracked.add(alias);
+      }
+    }
+    return tracked;
+  }, []);
+
+  const applyServerMounts = useCallback(
+    (overview: SourceMountsOverview) => {
+      setSourceMounts(overview);
+      dispatch({
+        type: 'SYNC_TEMP_MOUNTS_WITH_SERVER',
+        validAliases: overview.saved_mounts.map((m) => m.alias),
+      });
+    },
+    [dispatch],
+  );
+
+  const refreshSourceMounts = useCallback(
+    async (
+      targetBaseUrl?: string,
+      options?: { cleanupOrphans?: boolean },
+    ): Promise<SourceMountsOverview | null> => {
+      const url = targetBaseUrl ?? baseUrlRef.current;
+      try {
+        const res = await listSourceMounts(url);
+        let latest = res.mounts;
+        if (options?.cleanupOrphans) {
+          const tracked = collectTrackedTempMountAliases();
+          const orphans = latest.saved_mounts
+            .map((m) => m.alias)
+            .filter((alias) => isTempMountAlias(alias) && !tracked.has(alias));
+          if (orphans.length > 0) {
+            await Promise.allSettled(
+              orphans.map((alias) => removeSourceMount(alias, url)),
+            );
+            const refreshed = await listSourceMounts(url).catch(() => null);
+            if (refreshed) {
+              latest = refreshed.mounts;
+            } else {
+              const orphanSet = new Set(orphans);
+              latest = {
+                ...latest,
+                saved_mounts: latest.saved_mounts.filter((m) => !orphanSet.has(m.alias)),
+              };
+            }
+          }
+        }
+        applyServerMounts(latest);
+        return latest;
+      } catch {
+        return null;
+      }
+    },
+    [applyServerMounts, collectTrackedTempMountAliases],
+  );
+
+  const cleanupTempMountAliases = useCallback(
+    async (aliases: string[], targetBaseUrl?: string) => {
+      const targets = Array.from(new Set(aliases.filter((a) => isTempMountAlias(a))));
+      if (targets.length === 0) return;
+      const url = targetBaseUrl ?? baseUrlRef.current;
+      await Promise.allSettled(targets.map((alias) => removeSourceMount(alias, url)));
+      await Promise.allSettled([
+        refreshSourceMounts(url),
+        listSources(url)
+          .then((res) => setSourceFiles(res.files.map((f) => f.rel_path)))
+          .catch(() => {}),
+      ]);
+    },
+    [refreshSourceMounts],
+  );
+
+  const cleanupThreadTempMounts = useCallback(
+    (threadKey: string, targetBaseUrl?: string) => {
+      const thread = threadsRef.current[threadKey];
+      if (!thread) return;
+      const pendingAliases = thread.pendingTempMounts.map((m) => m.alias);
+      const activeAliases = thread.activeTempMountAliases;
+      const all = Array.from(new Set([...pendingAliases, ...activeAliases]));
+      if (all.length === 0) return;
+      if (pendingAliases.length > 0) {
+        dispatch({ type: 'CLEAR_PENDING_TEMP_MOUNTS', threadKey });
+      }
+      if (activeAliases.length > 0) {
+        dispatch({
+          type: 'REMOVE_ACTIVE_TEMP_MOUNT_ALIASES',
+          threadKey,
+          aliases: activeAliases,
+        });
+      }
+      void cleanupTempMountAliases(all, targetBaseUrl);
+    },
+    [cleanupTempMountAliases, dispatch],
+  );
+
+  const removeSourceMountAndSync = useCallback(
+    async (alias: string) => {
+      try {
+        const res = await removeSourceMount(alias, baseUrlRef.current);
+        applyServerMounts(res.mounts);
+      } catch {
+        await refreshSourceMounts(baseUrlRef.current);
+      }
+      try {
+        const sourcesRes = await listSources(baseUrlRef.current);
+        setSourceFiles(sourcesRes.files.map((f) => f.rel_path));
+      } catch {
+        // Non-fatal
+      }
+    },
+    [applyServerMounts, refreshSourceMounts],
+  );
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      const tracked = collectTrackedTempMountAliases();
+      if (tracked.size === 0) return;
+      const url = baseUrlRef.current.replace(/\/+$/, '');
+      for (const alias of tracked) {
+        try {
+          void fetch(`${url}/api/sources/mounts/${encodeURIComponent(alias)}`, {
+            method: 'DELETE',
+            keepalive: true,
+          }).catch(() => {});
+        } catch {
+          // Best-effort unload cleanup
+        }
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [collectTrackedTempMountAliases]);
 
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [unassignedSessions, setUnassignedSessions] = useState<string[]>([]);
@@ -200,6 +355,7 @@ export function useWorkspaceController() {
             ? sourcesRes.value.files.map((f) => f.rel_path)
             : [],
         );
+        void refreshSourceMounts(targetBaseUrl, { cleanupOrphans: true });
 
         if (casesRes.status === 'rejected') {
           setWorkspaceError(
@@ -218,13 +374,14 @@ export function useWorkspaceController() {
         setActiveProfileId(null);
         setWorkspaceStatus(null);
         setSourceFiles([]);
+        setSourceMounts(null);
         setCases([]);
         setUnassignedSessions([]);
         setConnectionStatus('offline');
         setConnectionError({ message, isIncompatible });
       }
     },
-    [dispatch],
+    [dispatch, refreshSourceMounts],
   );
 
   useEffect(() => {
@@ -470,6 +627,9 @@ export function useWorkspaceController() {
 
   const selectCase = useCallback(
     async (caseId: string) => {
+      if (caseId !== activeCaseIdRef.current) {
+        cleanupThreadTempMounts(activeThreadKeyRef.current, baseUrl);
+      }
       const seq = ++caseSeqRef.current;
       activeCaseIdRef.current = caseId;
       setActiveCaseId(caseId);
@@ -497,12 +657,15 @@ export function useWorkspaceController() {
         }
       }
     },
-    [baseUrl, loadBranchContext],
+    [baseUrl, cleanupThreadTempMounts, loadBranchContext],
   );
 
   const selectBranch = useCallback(
     async (branchName: string) => {
       if (!activeCaseDetail) return;
+      if (branchName !== activeBranchRef.current) {
+        cleanupThreadTempMounts(activeThreadKeyRef.current, baseUrl);
+      }
       const caseId = activeCaseDetail.ledger_id;
       const seq = ++caseSeqRef.current;
       setLoadingCase(true);
@@ -523,7 +686,7 @@ export function useWorkspaceController() {
         }
       }
     },
-    [activeCaseDetail, baseUrl, loadBranchContext],
+    [activeCaseDetail, baseUrl, cleanupThreadTempMounts, loadBranchContext],
   );
 
   const createNewCase = useCallback(
@@ -621,6 +784,7 @@ export function useWorkspaceController() {
         setHasMultipleWorkBranches(picked.hasMultipleWorkBranches);
 
         if (activeBranch === branchName) {
+          cleanupThreadTempMounts(activeThreadKeyRef.current, baseUrl);
           const nextBranch = picked.branch ? picked.branch.name : 'main';
           const nextHead = picked.branch ? picked.branch.head_oid : freshDetail.main_head;
           const seq = ++caseSeqRef.current;
@@ -634,10 +798,11 @@ export function useWorkspaceController() {
         };
       }
     },
-    [activeBranch, baseUrl, loadBranchContext],
+    [activeBranch, baseUrl, cleanupThreadTempMounts, loadBranchContext],
   );
 
   const startNewUnassignedSession = useCallback(() => {
+    cleanupThreadTempMounts(activeThreadKeyRef.current, baseUrl);
     caseSeqRef.current += 1;
     activeCaseIdRef.current = null;
     activeBranchRef.current = null;
@@ -658,7 +823,7 @@ export function useWorkspaceController() {
       threadKey: key,
       sessionId: null,
     });
-  }, [dispatch]);
+  }, [baseUrl, cleanupThreadTempMounts, dispatch]);
 
   const ensureWorkBranchForSend = useCallback(
     async (
@@ -736,6 +901,10 @@ export function useWorkspaceController() {
         apiScope = undefined;
       }
 
+      if (threadKey !== activeThreadKeyRef.current) {
+        cleanupThreadTempMounts(activeThreadKeyRef.current, baseUrl);
+      }
+
       dispatch({ type: 'SET_ACTIVE_THREAD', threadKey, sessionId });
 
       // Preserve live streaming messages if this thread is already streaming
@@ -770,7 +939,7 @@ export function useWorkspaceController() {
         setWorkspaceError(err instanceof Error ? err.message : '读取会话记录失败');
       }
     },
-    [baseUrl, dispatch],
+    [baseUrl, cleanupThreadTempMounts, dispatch],
   );
 
   const handleMergeSucceeded = useCallback(
@@ -789,6 +958,17 @@ export function useWorkspaceController() {
       sessionRef: string;
       outcome: MergeOutcome;
     }) => {
+      const activeAliasesToCleanup = Array.from(
+        new Set(threadsRef.current[params.threadKey]?.activeTempMountAliases ?? []),
+      );
+      if (activeAliasesToCleanup.length > 0) {
+        dispatch({
+          type: 'REMOVE_ACTIVE_TEMP_MOUNT_ALIASES',
+          threadKey: params.threadKey,
+          aliases: activeAliasesToCleanup,
+        });
+      }
+
       const convergeThreadKey = params.outcome.branch_deleted
         ? makeCaseThreadKey(params.caseId, 'main', null)
         : undefined;
@@ -819,6 +999,10 @@ export function useWorkspaceController() {
         occurredAt: params.occurredAt,
         shortOid: params.outcome.merge_commit_oid.slice(0, 8),
       });
+
+      if (activeAliasesToCleanup.length > 0) {
+        void cleanupTempMountAliases(activeAliasesToCleanup, baseUrl);
+      }
 
       if (params.outcome.branch_deleted && activeCaseIdRef.current === params.caseId) {
         activeBranchRef.current = 'main';
@@ -854,7 +1038,7 @@ export function useWorkspaceController() {
         }
       }
     },
-    [baseUrl, dispatch],
+    [baseUrl, cleanupTempMountAliases, dispatch],
   );
 
   const refreshProviderAndHealth = useCallback(async () => {
@@ -1174,6 +1358,7 @@ export function useWorkspaceController() {
     activeProfileId,
     workspaceStatus,
     sourceFiles,
+    sourceMounts,
     isReadOnlyNoKey,
     cases,
     unassignedSessions,
@@ -1196,6 +1381,10 @@ export function useWorkspaceController() {
     switchProviderProfile,
     refreshWorkspaceStatus,
     refreshSourceFiles,
+    refreshSourceMounts,
+    removeSourceMountAndSync,
+    cleanupTempMountAliases,
+    cleanupThreadTempMounts,
     selectCase,
     selectBranch,
     createNewCase,
