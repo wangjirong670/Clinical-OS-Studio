@@ -20,7 +20,7 @@
         "minHeight": 640,
         "center": true,
         "hiddenTitle": true,
-        "dragDropEnabled": false
+        "dragDropEnabled": true
       }
     ],
     "security": {

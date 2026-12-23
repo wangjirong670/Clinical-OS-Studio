@@ -3,9 +3,11 @@ import defaultCapabilities from '../../../src-tauri/capabilities/default.json';
 import tauriConf from '../../../src-tauri/tauri.conf.json';
 import {
   getManagedBackendStatus,
+  inspectDroppedPath,
   installManagedBackend,
   isMacDesktop,
   isTauriDesktop,
+  listenNativeDragDrop,
   pickDirectory,
   pickExecutableFile,
   restartManagedBackend,
@@ -16,6 +18,7 @@ import {
 const mockInvoke = vi.fn();
 const mockDialogOpen = vi.fn();
 const mockSetWindowTheme = vi.fn();
+const mockOnDragDropEvent = vi.fn();
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
@@ -28,6 +31,12 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
     setTheme: (...args: unknown[]) => mockSetWindowTheme(...args),
+  }),
+}));
+
+vi.mock('@tauri-apps/api/webview', () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: (...args: unknown[]) => mockOnDragDropEvent(...args),
   }),
 }));
 
@@ -47,6 +56,7 @@ describe('desktop bridge (Web fallback & Tauri 2 IPC)', () => {
     mockInvoke.mockReset();
     mockDialogOpen.mockReset();
     mockSetWindowTheme.mockReset();
+    mockOnDragDropEvent.mockReset();
     setNavigatorPlatform('Win32');
   });
 
@@ -156,8 +166,50 @@ describe('desktop bridge (Web fallback & Tauri 2 IPC)', () => {
     expect(mockSetWindowTheme).toHaveBeenNthCalledWith(1, 'dark');
     expect(mockSetWindowTheme).toHaveBeenNthCalledWith(2, 'light');
 
-    expect(tauriConf.app.windows[0]?.dragDropEnabled).toBe(false);
+    expect(tauriConf.app.windows[0]?.dragDropEnabled).toBe(true);
     expect(defaultCapabilities.permissions).toContain('core:window:allow-set-theme');
+  });
+
+  it('inspects dropped paths via IPC and routes native webview drag-drop events with clean browser fallback', async () => {
+    const noopCleanup = await listenNativeDragDrop({ onDrop: () => {} });
+    expect(typeof noopCleanup).toBe('function');
+    noopCleanup();
+    expect(mockOnDragDropEvent).not.toHaveBeenCalled();
+
+    win.__TAURI_INTERNALS__ = {};
+    mockInvoke.mockResolvedValueOnce({
+      kind: 'directory',
+      path: 'D:\\Cases\\CT',
+      name: 'CT',
+    });
+    await expect(inspectDroppedPath('D:\\Cases\\CT')).resolves.toEqual({
+      kind: 'directory',
+      path: 'D:\\Cases\\CT',
+      name: 'CT',
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('inspect_dropped_path', { path: 'D:\\Cases\\CT' });
+
+    let capturedCb: ((event: { payload: Record<string, unknown> }) => void) | null = null;
+    const unlistenSpy = vi.fn();
+    mockOnDragDropEvent.mockImplementationOnce((cb) => {
+      capturedCb = cb;
+      return Promise.resolve(unlistenSpy);
+    });
+    const onEnter = vi.fn();
+    const onLeave = vi.fn();
+    const onDrop = vi.fn();
+
+    const cleanup = await listenNativeDragDrop({ onEnter, onLeave, onDrop });
+    capturedCb!({ payload: { type: 'enter' } });
+    capturedCb!({ payload: { type: 'over' } });
+    capturedCb!({ payload: { type: 'leave' } });
+    capturedCb!({ payload: { type: 'drop', paths: ['D:\\Cases\\CT'] } });
+
+    expect(onEnter).toHaveBeenCalledTimes(2);
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(onDrop).toHaveBeenCalledWith(['D:\\Cases\\CT']);
+    cleanup();
+    expect(unlistenSpy).toHaveBeenCalledTimes(1);
   });
 
   it('calls Tauri IPC for AGPL core download, local executable picker, and custom local binary', async () => {

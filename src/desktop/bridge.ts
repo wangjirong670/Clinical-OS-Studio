@@ -12,6 +12,16 @@ export interface ManagedBackendStatus {
   error: string | null;
 }
 
+export type DroppedPathInfo =
+  | { kind: 'directory'; path: string; name: string }
+  | { kind: 'file'; path: string; name: string; bytes: number[] };
+
+export interface NativeDragDropHandlers {
+  onEnter?: () => void;
+  onLeave?: () => void;
+  onDrop: (paths: string[]) => void;
+}
+
 const UNMANAGED_STATUS: ManagedBackendStatus = {
   managed: false,
   url: null,
@@ -149,5 +159,43 @@ export async function syncDesktopWindowTheme(
     await getCurrentWindow().setTheme(theme);
   } catch {
     // Ignore unsupported platform/window errors so UI theme switching never fails.
+  }
+}
+
+/**
+ * Inspects a native OS file or directory path dropped onto the Tauri desktop window.
+ */
+export async function inspectDroppedPath(path: string): Promise<DroppedPathInfo> {
+  return invoke<DroppedPathInfo>('inspect_dropped_path', { path });
+}
+
+/**
+ * Subscribes to native Tauri webview drag-and-drop events.
+ * Returns a cleanup function that safely unsubscribes even when resolved asynchronously.
+ * Gracefully returns a no-op cleanup function in plain web browsers.
+ */
+export async function listenNativeDragDrop(
+  handlers: NativeDragDropHandlers,
+): Promise<() => void> {
+  if (!isTauriDesktop()) {
+    return () => {};
+  }
+  try {
+    const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+    const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
+      const payload = event.payload;
+      if (payload.type === 'enter' || payload.type === 'over') {
+        handlers.onEnter?.();
+      } else if (payload.type === 'leave') {
+        handlers.onLeave?.();
+      } else if (payload.type === 'drop') {
+        handlers.onDrop(payload.paths);
+      }
+    });
+    return () => {
+      unlisten();
+    };
+  } catch {
+    return () => {};
   }
 }
