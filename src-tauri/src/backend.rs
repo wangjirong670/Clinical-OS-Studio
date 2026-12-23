@@ -11,15 +11,15 @@ use std::os::windows::process::CommandExt;
 const BIN_NAME: &str = if cfg!(windows) { "clinical-os.exe" } else { "clinical-os" };
 const LISTENING_PREFIX_LOWER: &str = "clinical-os listening on ";
 const START_TIMEOUT: Duration = Duration::from_secs(10);
-const NOT_FOUND_MSG: &str = "未在本机找到 clinical-os 可执行文件，请先安装 Clinical-OS v1.1.0+ 或切换到远程服务地址。";
+const NOT_FOUND_MSG: &str = "未在本机找到 clinical-os 可执行文件，请先安装 Clinical-OS v1.2.0+ 或切换到远程服务地址。";
 const CORE_RELEASE_BASE_URL: &str =
-    "https://github.com/wangjirong670/Clinical-OS/releases/download/v1.1.0";
+    "https://github.com/wangjirong670/Clinical-OS/releases/download/v1.2.0";
 
 fn core_archive_name() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => Some("clinical-os-v1.1.0-windows-x86_64.zip"),
-        ("linux", "x86_64") => Some("clinical-os-v1.1.0-linux-x86_64.tar.gz"),
-        ("macos", "aarch64") => Some("clinical-os-v1.1.0-darwin-aarch64.tar.gz"),
+        ("windows", "x86_64") => Some("clinical-os-v1.2.0-windows-x86_64.zip"),
+        ("linux", "x86_64") => Some("clinical-os-v1.2.0-linux-x86_64.tar.gz"),
+        ("macos", "aarch64") => Some("clinical-os-v1.2.0-darwin-aarch64.tar.gz"),
         _ => None,
     }
 }
