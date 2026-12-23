@@ -21,10 +21,8 @@ import {
   createBranch,
   createLedger,
   deleteBranch,
-  deleteLedger,
   getLedger,
   listLedgers,
-  updateLedgerMeta,
 } from '../../transport/ledgers';
 import { ApiError, checkHealth } from '../../transport/client';
 import { deleteSession, getSession, listSessions, restoreSession } from '../../transport/sessions';
@@ -106,7 +104,6 @@ export function useWorkspaceController() {
   const [providerConfig, setProviderConfig] = useState<ProviderConfig | null>(null);
   const [providerProfiles, setProviderProfiles] = useState<ProviderProfileView[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
-  const [compactProfileId, setCompactProfileId] = useState<string | null>(null);
   const [workspaceStatus, setWorkspaceStatus] = useState<WorkspaceStatus | null>(null);
   const [sourceFiles, setSourceFiles] = useState<string[]>([]);
 
@@ -191,11 +188,9 @@ export function useWorkspaceController() {
         if (profilesRes.status === 'fulfilled') {
           setProviderProfiles(profilesRes.value.profiles);
           setActiveProfileId(profilesRes.value.active_profile_id ?? null);
-          setCompactProfileId(profilesRes.value.compact_profile_id ?? null);
         } else {
           setProviderProfiles([]);
           setActiveProfileId(nextConfig?.active_profile_id ?? nextHealth.active_profile_id ?? null);
-          setCompactProfileId(null);
         }
         setCases(casesRes.status === 'fulfilled' ? casesRes.value : []);
         setUnassignedSessions(scratchRes.status === 'fulfilled' ? scratchRes.value : []);
@@ -221,7 +216,6 @@ export function useWorkspaceController() {
         setProviderConfig(null);
         setProviderProfiles([]);
         setActiveProfileId(null);
-        setCompactProfileId(null);
         setWorkspaceStatus(null);
         setSourceFiles([]);
         setCases([]);
@@ -559,69 +553,6 @@ export function useWorkspaceController() {
     [baseUrl, selectCase],
   );
 
-  const renameCase = useCallback(
-    async (
-      caseId: string,
-      displayName: string | null,
-    ): Promise<{ ok: boolean; error?: string }> => {
-      try {
-        const { ledger } = await updateLedgerMeta(
-          caseId,
-          { display_name: displayName },
-          baseUrl,
-        );
-        setCases((prev) =>
-          prev.map((c) => (c.ledger_id === caseId ? { ...c, ...ledger } : c)),
-        );
-        setActiveCaseDetail((prev) =>
-          prev && prev.ledger_id === caseId
-            ? {
-                ...prev,
-                display_name: ledger.display_name ?? null,
-              }
-            : prev,
-        );
-        return { ok: true };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : '重命名病例失败',
-        };
-      }
-    },
-    [baseUrl],
-  );
-
-  const setCaseArchived = useCallback(
-    async (
-      caseId: string,
-      archived: boolean,
-    ): Promise<{ ok: boolean; error?: string }> => {
-      try {
-        const { ledger } = await updateLedgerMeta(caseId, { archived }, baseUrl);
-        setCases((prev) =>
-          prev.map((c) => (c.ledger_id === caseId ? { ...c, ...ledger } : c)),
-        );
-        setActiveCaseDetail((prev) =>
-          prev && prev.ledger_id === caseId
-            ? {
-                ...prev,
-                archived: Boolean(ledger.archived),
-                archived_at: ledger.archived_at ?? null,
-              }
-            : prev,
-        );
-        return { ok: true };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : archived ? '归档病例失败' : '取消归档失败',
-        };
-      }
-    },
-    [baseUrl],
-  );
-
   const createNewWorkBranch = useCallback(
     async (
       customName?: string,
@@ -728,37 +659,6 @@ export function useWorkspaceController() {
       sessionId: null,
     });
   }, [dispatch]);
-
-  const removeUnsealedCase = useCallback(
-    async (
-      caseId: string,
-    ): Promise<{ ok: boolean; error?: string; deletedSessions?: number }> => {
-      try {
-        const res = await deleteLedger(caseId, baseUrl);
-        setCases((prev) => prev.filter((c) => c.ledger_id !== caseId));
-        if (activeCaseIdRef.current === caseId) {
-          startNewUnassignedSession();
-        }
-        const [freshCases, freshScratch] = await Promise.allSettled([
-          listLedgers(baseUrl),
-          listSessions(undefined, baseUrl),
-        ]);
-        if (freshCases.status === 'fulfilled') {
-          setCases(freshCases.value);
-        }
-        if (freshScratch.status === 'fulfilled') {
-          setUnassignedSessions(freshScratch.value);
-        }
-        return { ok: true, deletedSessions: res.deleted_sessions };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : '删除未落印病例失败',
-        };
-      }
-    },
-    [baseUrl, startNewUnassignedSession],
-  );
 
   const ensureWorkBranchForSend = useCallback(
     async (
@@ -969,7 +869,6 @@ export function useWorkspaceController() {
     if (profilesRes.status === 'fulfilled') {
       setProviderProfiles(profilesRes.value.profiles);
       setActiveProfileId(profilesRes.value.active_profile_id ?? null);
-      setCompactProfileId(profilesRes.value.compact_profile_id ?? null);
     } else if (configRes.status === 'fulfilled') {
       setActiveProfileId(configRes.value.active_profile_id ?? null);
     } else if (healthRes.status === 'fulfilled') {
@@ -1273,7 +1172,6 @@ export function useWorkspaceController() {
     providerConfig,
     providerProfiles,
     activeProfileId,
-    compactProfileId,
     workspaceStatus,
     sourceFiles,
     isReadOnlyNoKey,
@@ -1301,9 +1199,6 @@ export function useWorkspaceController() {
     selectCase,
     selectBranch,
     createNewCase,
-    renameCase,
-    setCaseArchived,
-    removeUnsealedCase,
     createNewWorkBranch,
     startNewDraftInCase,
     deleteWorkBranch,

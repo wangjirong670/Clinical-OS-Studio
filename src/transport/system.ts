@@ -15,16 +15,10 @@ import { normalizeLedgerSummary } from './ledgers';
 import type {
   ApiKeySource,
   ClinicianInstructionsView,
-  DeleteMcpServerResponse,
-  DeletePluginResponse,
   DeleteProviderProfileResponse,
   DoctorPluginDiagnostic,
   DoctorReport,
-  ImportMcpJsonResponse,
-  ImportPluginResponse,
   LedgerSummary,
-  ListMcpServersResponse,
-  ListPluginsResponse,
   McpServerSummary,
   McpSummary,
   PluginInfo,
@@ -34,13 +28,8 @@ import type {
   ProviderProfileView,
   ProviderProfilesListResponse,
   ReloadMcpResponse,
-  ReloadPluginsResponse,
-  SetCompactProfileResponse,
-  SetPluginEnabledResponse,
   UpdateClinicianInstructionsResult,
   UpdateProviderConfigInput,
-  UpsertMcpServerInput,
-  UpsertMcpServerResponse,
   UpsertProviderProfileInput,
   UpsertProviderProfileResponse,
 } from './types';
@@ -205,12 +194,9 @@ function normalizeProviderProfile(raw: unknown): ProviderProfileView {
     base_url: typeof rec.base_url === 'string' ? rec.base_url : '',
     model: typeof rec.model === 'string' ? rec.model : '',
     model_display_name: typeof rec.model_display_name === 'string' ? rec.model_display_name : null,
-    api_key_env: typeof rec.api_key_env === 'string' ? rec.api_key_env : '',
     has_api_key: hasApiKey,
     has_saved_api_key: hasSavedApiKey,
     api_key_source: apiKeySource,
-    context_window_tokens:
-      typeof rec.context_window_tokens === 'number' ? rec.context_window_tokens : null,
     max_tokens: typeof rec.max_tokens === 'number' ? rec.max_tokens : 4096,
     auto_compact_percent:
       typeof rec.auto_compact_percent === 'number' ? rec.auto_compact_percent : 80,
@@ -218,6 +204,7 @@ function normalizeProviderProfile(raw: unknown): ProviderProfileView {
       ? rec.input_modalities.filter((m): m is string => typeof m === 'string')
       : ['text'],
     reasoning_effort: (rec.reasoning_effort as ProviderProfileView['reasoning_effort']) ?? null,
+    anthropic_version: typeof rec.anthropic_version === 'string' ? rec.anthropic_version : null,
   };
 }
 
@@ -232,10 +219,6 @@ export async function probeProviderModels(
   };
   if (backendKind !== undefined) {
     payload.kind = backendKind;
-    payload.provider = backendKind;
-  }
-  if (typeof input.api_key_env === 'string' && input.api_key_env.trim().length > 0) {
-    payload.api_key_env = input.api_key_env.trim();
   }
   if (input.api_key !== undefined) {
     payload.api_key = input.api_key;
@@ -259,26 +242,28 @@ export async function updateProviderConfig(
   baseUrl?: string,
 ): Promise<ProviderConfigView> {
   const backendKind = toBackendProviderKind(input.provider);
-  const clearReasoning =
-    input.clear_reasoning_effort === true ||
+  const reasoningEffort =
     input.reasoning_effort === null ||
-    input.reasoning_effort === 'off';
-  const clearContextWindow =
-    input.clear_context_window === true || input.context_window_tokens === null;
-  const reasoningEffort = clearReasoning ? null : input.reasoning_effort;
+    input.reasoning_effort === undefined ||
+    input.reasoning_effort === '' ||
+    input.reasoning_effort === 'off'
+      ? null
+      : input.reasoning_effort;
   const payload: Record<string, unknown> = {
-    ...input,
-    provider: backendKind,
     kind: backendKind,
+    base_url: input.base_url,
+    model: input.model,
+    max_tokens: input.max_tokens,
     reasoning_effort: reasoningEffort,
   };
-  if (clearReasoning) {
-    payload.reasoning_effort = null;
-    payload.clear_reasoning_effort = true;
+  if (input.api_key !== undefined) {
+    payload.api_key = input.api_key;
   }
-  if (clearContextWindow) {
-    payload.context_window_tokens = null;
-    payload.clear_context_window = true;
+  if (input.clear_api_key === true) {
+    payload.clear_api_key = true;
+  }
+  if (input.anthropic_version !== undefined) {
+    payload.anthropic_version = input.anthropic_version;
   }
 
   const raw = await requestJson<unknown>('/api/provider/config', {
@@ -295,7 +280,6 @@ export async function listProviderProfiles(
   const raw = await requestJson<{
     ok: true;
     active_profile_id?: string | null;
-    compact_profile_id?: string | null;
     profiles?: unknown[];
   }>('/api/provider/profiles', {
     method: 'GET',
@@ -304,26 +288,7 @@ export async function listProviderProfiles(
   return {
     ok: true,
     active_profile_id: typeof raw.active_profile_id === 'string' ? raw.active_profile_id : null,
-    compact_profile_id: typeof raw.compact_profile_id === 'string' ? raw.compact_profile_id : null,
     profiles: Array.isArray(raw.profiles) ? raw.profiles.map(normalizeProviderProfile) : [],
-  };
-}
-
-export async function setCompactProfile(
-  profileId: string | null,
-  baseUrl?: string,
-): Promise<SetCompactProfileResponse> {
-  const raw = await requestJson<{
-    ok: true;
-    compact_profile_id?: string | null;
-  }>('/api/provider/compact-profile', {
-    method: 'PUT',
-    body: JSON.stringify({ profile_id: profileId && profileId.trim() ? profileId.trim() : null }),
-    baseUrl,
-  });
-  return {
-    ok: true,
-    compact_profile_id: typeof raw.compact_profile_id === 'string' ? raw.compact_profile_id : null,
   };
 }
 
@@ -335,42 +300,38 @@ export async function upsertProviderProfile(
   const resolvedLabel = (
     typeof input.label === 'string' && input.label.trim().length > 0
       ? input.label
-      : input.name
+      : input.name ?? profileId
   ).trim();
   const backendKind = toBackendProviderKind(input.provider);
-  const clearReasoning =
-    input.clear_reasoning_effort === true ||
+  const reasoningEffort =
     input.reasoning_effort === null ||
-    input.reasoning_effort === 'off';
-  const clearContextWindow =
-    input.clear_context_window === true || input.context_window_tokens === null;
-  const reasoningEffort = clearReasoning ? null : input.reasoning_effort;
+    input.reasoning_effort === undefined ||
+    input.reasoning_effort === '' ||
+    input.reasoning_effort === 'off'
+      ? null
+      : input.reasoning_effort;
 
   const payload: Record<string, unknown> = {
-    ...input,
-    name: resolvedLabel || input.name,
-    label: resolvedLabel || input.name,
-    provider: backendKind,
+    label: resolvedLabel || profileId,
     kind: backendKind,
+    base_url: input.base_url,
+    model: input.model,
     reasoning_effort: reasoningEffort,
   };
-  if (clearReasoning) {
-    payload.reasoning_effort = null;
-    payload.clear_reasoning_effort = true;
-  } else if (input.clear_reasoning_effort === false) {
-    payload.clear_reasoning_effort = false;
+  if (input.max_tokens !== undefined) {
+    payload.max_tokens = input.max_tokens;
   }
-  if (clearContextWindow) {
-    payload.context_window_tokens = null;
-    payload.clear_context_window = true;
-  } else if (input.clear_context_window === false) {
-    payload.clear_context_window = false;
-  }
-  if (input.api_key_env === null) {
-    payload.api_key_env = null;
+  if (input.api_key !== undefined) {
+    payload.api_key = input.api_key;
   }
   if (input.clear_api_key === true) {
     payload.clear_api_key = true;
+  }
+  if (input.anthropic_version !== undefined) {
+    payload.anthropic_version = input.anthropic_version;
+  }
+  if (input.activate !== undefined) {
+    payload.activate = input.activate;
   }
 
   const raw = await requestJson<{
@@ -488,123 +449,6 @@ export async function getDoctorReport(
   return normalizeDoctorReport(raw);
 }
 
-export async function listMcpServers(baseUrl?: string): Promise<ListMcpServersResponse> {
-  const raw = await requestJson<{
-    ok: true;
-    mcp_enabled?: boolean;
-    mcp_tool_count?: number;
-    warnings?: string[];
-    mcp_warnings?: string[];
-    mcp_servers?: unknown[];
-  }>('/api/mcp/servers', {
-    method: 'GET',
-    baseUrl,
-  });
-  const rawWarnings = raw.warnings ?? raw.mcp_warnings;
-  return {
-    ok: true,
-    mcp_enabled: typeof raw.mcp_enabled === 'boolean' ? raw.mcp_enabled : undefined,
-    mcp_tool_count: typeof raw.mcp_tool_count === 'number' ? raw.mcp_tool_count : undefined,
-    warnings: Array.isArray(rawWarnings) ? rawWarnings : undefined,
-    mcp_servers: Array.isArray(raw.mcp_servers)
-      ? raw.mcp_servers.map(normalizeMcpServerSummary)
-      : [],
-  };
-}
-
-export async function upsertMcpServer(
-  name: string,
-  input: UpsertMcpServerInput,
-  baseUrl?: string,
-): Promise<UpsertMcpServerResponse> {
-  const bodyPayload: Record<string, unknown> = {
-    ...input,
-    type: input.transport,
-  };
-  const raw = await requestJson<{
-    ok: true;
-    server?: unknown;
-    mcp_enabled?: boolean;
-    mcp_tool_count?: number;
-    warnings?: string[];
-    mcp_servers?: unknown[];
-  }>(`/api/mcp/servers/${encodeURIComponent(name)}`, {
-    method: 'PUT',
-    body: JSON.stringify(bodyPayload),
-    baseUrl,
-  });
-  return {
-    ok: true,
-    server: raw.server !== undefined ? normalizeMcpServerSummary(raw.server) : undefined,
-    mcp_enabled: typeof raw.mcp_enabled === 'boolean' ? raw.mcp_enabled : undefined,
-    mcp_tool_count: typeof raw.mcp_tool_count === 'number' ? raw.mcp_tool_count : undefined,
-    warnings: Array.isArray(raw.warnings) ? raw.warnings : undefined,
-    mcp_servers: Array.isArray(raw.mcp_servers)
-      ? raw.mcp_servers.map(normalizeMcpServerSummary)
-      : [],
-  };
-}
-
-export async function importMcpJson(
-  rawJson: string,
-  overwrite = false,
-  baseUrl?: string,
-): Promise<ImportMcpJsonResponse> {
-  const raw = await requestJson<{
-    ok: true;
-    imported?: string[];
-    skipped?: string[];
-    mcp_enabled?: boolean;
-    mcp_tool_count?: number;
-    warnings?: string[];
-    mcp_servers?: unknown[];
-  }>('/api/mcp/servers/import-json', {
-    method: 'POST',
-    body: JSON.stringify({ raw_json: rawJson, overwrite }),
-    baseUrl,
-  });
-  return {
-    ok: true,
-    imported: Array.isArray(raw.imported) ? raw.imported : undefined,
-    skipped: Array.isArray(raw.skipped) ? raw.skipped : undefined,
-    mcp_enabled: typeof raw.mcp_enabled === 'boolean' ? raw.mcp_enabled : undefined,
-    mcp_tool_count: typeof raw.mcp_tool_count === 'number' ? raw.mcp_tool_count : undefined,
-    warnings: Array.isArray(raw.warnings) ? raw.warnings : undefined,
-    mcp_servers: Array.isArray(raw.mcp_servers)
-      ? raw.mcp_servers.map(normalizeMcpServerSummary)
-      : [],
-  };
-}
-
-export async function deleteMcpServer(
-  name: string,
-  baseUrl?: string,
-): Promise<DeleteMcpServerResponse> {
-  const raw = await requestJson<{
-    ok: true;
-    name?: string;
-    deleted?: boolean;
-    mcp_enabled?: boolean;
-    mcp_tool_count?: number;
-    warnings?: string[];
-    mcp_servers?: unknown[];
-  }>(`/api/mcp/servers/${encodeURIComponent(name)}`, {
-    method: 'DELETE',
-    baseUrl,
-  });
-  return {
-    ok: true,
-    name: typeof raw.name === 'string' ? raw.name : name,
-    deleted: raw.deleted !== false,
-    mcp_enabled: typeof raw.mcp_enabled === 'boolean' ? raw.mcp_enabled : undefined,
-    mcp_tool_count: typeof raw.mcp_tool_count === 'number' ? raw.mcp_tool_count : undefined,
-    warnings: Array.isArray(raw.warnings) ? raw.warnings : undefined,
-    mcp_servers: Array.isArray(raw.mcp_servers)
-      ? raw.mcp_servers.map(normalizeMcpServerSummary)
-      : [],
-  };
-}
-
 export async function reloadMcp(baseUrl?: string): Promise<ReloadMcpResponse> {
   const raw = await requestJson<{
     ok: true;
@@ -650,170 +494,5 @@ export async function reloadMcp(baseUrl?: string): Promise<ReloadMcpResponse> {
     warnings: raw.warnings,
     mcp_servers: servers,
     mcp,
-  };
-}
-
-export async function listPlugins(baseUrl?: string): Promise<ListPluginsResponse> {
-  const raw = await requestJson<{
-    ok: true;
-    plugins?: unknown[];
-    diagnostics?: unknown[];
-    mcp_enabled?: boolean;
-    mcp_tool_count?: number;
-    mcp_warnings?: string[];
-    mcp_servers?: unknown[];
-  }>('/api/plugins', {
-    method: 'GET',
-    baseUrl,
-  });
-  return {
-    ok: true,
-    plugins: Array.isArray(raw.plugins) ? raw.plugins.map(normalizePluginInfo) : [],
-    diagnostics: Array.isArray(raw.diagnostics)
-      ? normalizePluginDiagnostics(raw.diagnostics)
-      : undefined,
-    mcp_enabled: typeof raw.mcp_enabled === 'boolean' ? raw.mcp_enabled : undefined,
-    mcp_tool_count: typeof raw.mcp_tool_count === 'number' ? raw.mcp_tool_count : undefined,
-    mcp_warnings: Array.isArray(raw.mcp_warnings) ? raw.mcp_warnings : undefined,
-    mcp_servers: Array.isArray(raw.mcp_servers)
-      ? raw.mcp_servers.map(normalizeMcpServerSummary)
-      : undefined,
-  };
-}
-
-export async function importPlugin(
-  sourcePath: string,
-  overwrite = false,
-  baseUrl?: string,
-): Promise<ImportPluginResponse> {
-  const raw = await requestJson<{
-    ok: true;
-    plugin?: unknown;
-    plugins?: unknown[];
-    diagnostics?: unknown[];
-    mcp_enabled?: boolean;
-    mcp_tool_count?: number;
-    mcp_warnings?: string[];
-    mcp_servers?: unknown[];
-  }>('/api/plugins/import', {
-    method: 'POST',
-    body: JSON.stringify({ source_path: sourcePath, overwrite }),
-    baseUrl,
-  });
-  return {
-    ok: true,
-    plugin: raw.plugin !== undefined ? normalizePluginInfo(raw.plugin) : undefined,
-    plugins: Array.isArray(raw.plugins) ? raw.plugins.map(normalizePluginInfo) : [],
-    diagnostics: Array.isArray(raw.diagnostics)
-      ? normalizePluginDiagnostics(raw.diagnostics)
-      : undefined,
-    mcp_enabled: typeof raw.mcp_enabled === 'boolean' ? raw.mcp_enabled : undefined,
-    mcp_tool_count: typeof raw.mcp_tool_count === 'number' ? raw.mcp_tool_count : undefined,
-    mcp_warnings: Array.isArray(raw.mcp_warnings) ? raw.mcp_warnings : undefined,
-    mcp_servers: Array.isArray(raw.mcp_servers)
-      ? raw.mcp_servers.map(normalizeMcpServerSummary)
-      : undefined,
-  };
-}
-
-export async function setPluginEnabled(
-  name: string,
-  enabled: boolean,
-  baseUrl?: string,
-): Promise<SetPluginEnabledResponse> {
-  const raw = await requestJson<{
-    ok: true;
-    name?: string;
-    enabled?: boolean;
-    plugin?: unknown;
-    plugins?: unknown[];
-    diagnostics?: unknown[];
-    mcp_enabled?: boolean;
-    mcp_tool_count?: number;
-    mcp_warnings?: string[];
-    mcp_servers?: unknown[];
-  }>(`/api/plugins/${encodeURIComponent(name)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ enabled }),
-    baseUrl,
-  });
-  return {
-    ok: true,
-    name: typeof raw.name === 'string' ? raw.name : name,
-    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : enabled,
-    plugin: raw.plugin !== undefined ? normalizePluginInfo(raw.plugin) : undefined,
-    plugins: Array.isArray(raw.plugins) ? raw.plugins.map(normalizePluginInfo) : [],
-    diagnostics: Array.isArray(raw.diagnostics)
-      ? normalizePluginDiagnostics(raw.diagnostics)
-      : undefined,
-    mcp_enabled: typeof raw.mcp_enabled === 'boolean' ? raw.mcp_enabled : undefined,
-    mcp_tool_count: typeof raw.mcp_tool_count === 'number' ? raw.mcp_tool_count : undefined,
-    mcp_warnings: Array.isArray(raw.mcp_warnings) ? raw.mcp_warnings : undefined,
-    mcp_servers: Array.isArray(raw.mcp_servers)
-      ? raw.mcp_servers.map(normalizeMcpServerSummary)
-      : undefined,
-  };
-}
-
-export async function deletePlugin(
-  name: string,
-  baseUrl?: string,
-): Promise<DeletePluginResponse> {
-  const raw = await requestJson<{
-    ok: true;
-    name?: string;
-    deleted?: boolean;
-    plugins?: unknown[];
-    diagnostics?: unknown[];
-    mcp_enabled?: boolean;
-    mcp_tool_count?: number;
-    mcp_warnings?: string[];
-    mcp_servers?: unknown[];
-  }>(`/api/plugins/${encodeURIComponent(name)}`, {
-    method: 'DELETE',
-    baseUrl,
-  });
-  return {
-    ok: true,
-    name: typeof raw.name === 'string' ? raw.name : name,
-    deleted: raw.deleted !== false,
-    plugins: Array.isArray(raw.plugins) ? raw.plugins.map(normalizePluginInfo) : [],
-    diagnostics: Array.isArray(raw.diagnostics)
-      ? normalizePluginDiagnostics(raw.diagnostics)
-      : undefined,
-    mcp_enabled: typeof raw.mcp_enabled === 'boolean' ? raw.mcp_enabled : undefined,
-    mcp_tool_count: typeof raw.mcp_tool_count === 'number' ? raw.mcp_tool_count : undefined,
-    mcp_warnings: Array.isArray(raw.mcp_warnings) ? raw.mcp_warnings : undefined,
-    mcp_servers: Array.isArray(raw.mcp_servers)
-      ? raw.mcp_servers.map(normalizeMcpServerSummary)
-      : undefined,
-  };
-}
-
-export async function reloadPlugins(baseUrl?: string): Promise<ReloadPluginsResponse> {
-  const raw = await requestJson<{
-    ok: true;
-    plugins?: unknown[];
-    diagnostics?: unknown[];
-    mcp_enabled?: boolean;
-    mcp_tool_count?: number;
-    mcp_warnings?: string[];
-    mcp_servers?: unknown[];
-  }>('/api/plugins/reload', {
-    method: 'POST',
-    baseUrl,
-  });
-  return {
-    ok: true,
-    plugins: Array.isArray(raw.plugins) ? raw.plugins.map(normalizePluginInfo) : [],
-    diagnostics: Array.isArray(raw.diagnostics)
-      ? normalizePluginDiagnostics(raw.diagnostics)
-      : undefined,
-    mcp_enabled: typeof raw.mcp_enabled === 'boolean' ? raw.mcp_enabled : undefined,
-    mcp_tool_count: typeof raw.mcp_tool_count === 'number' ? raw.mcp_tool_count : undefined,
-    mcp_warnings: Array.isArray(raw.mcp_warnings) ? raw.mcp_warnings : undefined,
-    mcp_servers: Array.isArray(raw.mcp_servers)
-      ? raw.mcp_servers.map(normalizeMcpServerSummary)
-      : undefined,
   };
 }

@@ -68,7 +68,6 @@ export interface SettingsModalProps {
   providerConfig: ProviderConfig | null;
   providerProfiles?: ProviderProfileView[];
   activeProfileId?: string | null;
-  compactProfileId?: string | null;
   initialEditProfileId?: string | null;
   onClearInitialEditProfile?: () => void;
   onSwitchProfile?: (
@@ -77,6 +76,9 @@ export interface SettingsModalProps {
   caseId?: string | null;
   branch?: string | null;
   sessionId?: string | null;
+  mcpEnabled?: boolean;
+  mcpToolCount?: number;
+  mcpWarnings?: string[];
   mcpServers?: McpServerSummary[];
   mcpDiagnostics?: McpDiagnosticItem[];
   isDesktop?: boolean;
@@ -205,13 +207,15 @@ export function SettingsModal({
   providerConfig,
   providerProfiles = [],
   activeProfileId = null,
-  compactProfileId = null,
   initialEditProfileId = null,
   onClearInitialEditProfile,
   onSwitchProfile,
   caseId,
   branch,
   sessionId,
+  mcpEnabled,
+  mcpToolCount,
+  mcpWarnings = [],
   mcpServers = [],
   mcpDiagnostics = [],
   isDesktop = false,
@@ -438,12 +442,9 @@ export function SettingsModal({
                             {formatKeySourceSummary(providerConfig)}
                           </span>
                         </span>
-                        <span className="provider-active-key">窗口与压缩</span>
+                        <span className="provider-active-key">输出上限</span>
                         <span className="provider-active-value">
-                          {providerConfig.context_window_tokens
-                            ? `窗口 ${Math.round(providerConfig.context_window_tokens / 1000)}k`
-                            : '窗口自动'}
-                          {` · 自动压缩 ${providerConfig.auto_compact_percent}%`}
+                          {`最大输出 ${providerConfig.max_tokens} tokens`}
                         </span>
                       </div>
                     ) : (
@@ -455,7 +456,6 @@ export function SettingsModal({
                     baseUrl={baseUrl}
                     profiles={providerProfiles}
                     activeProfileId={resolvedActiveId}
-                    compactProfileId={compactProfileId}
                     currentConfig={providerConfig}
                     locked={policy.lockProviderConfig}
                     initialEditProfileId={initialEditProfileId}
@@ -688,6 +688,9 @@ export function SettingsModal({
             {activeTab === 'mcp' && (
               <McpPanel
                 baseUrl={baseUrl}
+                mcpEnabled={mcpEnabled}
+                mcpToolCount={mcpToolCount}
+                mcpWarnings={mcpWarnings}
                 servers={mcpServers}
                 diagnostics={mcpDiagnostics}
                 locked={policy.lockMcpReload}

@@ -143,7 +143,6 @@ export function normalizeProviderConfig(raw: unknown): ProviderConfig {
   return {
     has_api_key: Boolean(inner.has_api_key),
     api_key_source: typeof inner.api_key_source === 'string' ? inner.api_key_source : inner.has_api_key ? 'override' : 'none',
-    api_key_env: typeof inner.api_key_env === 'string' ? inner.api_key_env : '',
     config_source: typeof inner.config_source === 'string' ? inner.config_source : inner.is_active ? 'active' : 'default',
     provider,
     base_url: typeof inner.base_url === 'string' ? inner.base_url : '',
@@ -156,6 +155,7 @@ export function normalizeProviderConfig(raw: unknown): ProviderConfig {
       ? inner.input_modalities.filter((m): m is string => typeof m === 'string')
       : ['text'],
     reasoning_effort: (inner.reasoning_effort as ProviderConfig['reasoning_effort']) ?? null,
+    anthropic_version: typeof inner.anthropic_version === 'string' ? inner.anthropic_version : null,
     active_profile_id:
       typeof rec.active_profile_id === 'string'
         ? rec.active_profile_id

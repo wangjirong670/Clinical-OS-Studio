@@ -1194,8 +1194,8 @@ describe('S10 M1 acceptance hardening & redline audit', () => {
           onClose={() => undefined}
         />,
       );
-      expect(screen.getByText(/重载配置已由机构策略锁定/)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '重载配置' })).toBeDisabled();
+      expect(screen.getByText(/已锁定 MCP 重载/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '重载 MCP' })).not.toBeInTheDocument();
       unmountMcp();
 
       render(

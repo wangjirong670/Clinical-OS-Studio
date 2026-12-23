@@ -17,7 +17,6 @@ import {
   deleteProviderProfile,
   normalizeProviderKind,
   probeProviderModels,
-  setCompactProfile,
   upsertProviderProfile,
 } from '../../transport/system';
 import type {
@@ -32,7 +31,6 @@ export interface ProviderProfilesSectionProps {
   baseUrl: string;
   profiles: ProviderProfileView[];
   activeProfileId: string | null;
-  compactProfileId?: string | null;
   currentConfig: ProviderConfig | null;
   locked?: boolean;
   initialEditProfileId?: string | null;
@@ -102,19 +100,6 @@ function defaultBaseUrlForProvider(provider: ProviderKind): string {
   }
 }
 
-function defaultApiKeyEnvForProvider(provider: ProviderKind): string {
-  switch (provider) {
-    case 'anthropic-messages':
-      return 'ANTHROPIC_API_KEY';
-    case 'mock':
-      return '';
-    case 'openai-chat':
-    case 'openai-responses':
-    default:
-      return 'OPENAI_API_KEY';
-  }
-}
-
 export function generateProfileSlug(
   name: string,
   provider: ProviderKind,
@@ -142,15 +127,12 @@ export function generateProfileSlug(
 export function formatKeySourceSummary(input: {
   provider?: string | null;
   api_key_source?: string | null;
-  api_key_env?: string | null;
   has_api_key?: boolean;
 }): string {
   const kind = normalizeProviderKind(input.provider);
   if (kind === 'mock') return '演示模式';
   if (input.api_key_source === 'override') return '已存密钥';
-  if (input.api_key_source === 'env') {
-    return input.api_key_env ? `环境变量 (${input.api_key_env})` : '环境变量';
-  }
+  if (input.api_key_source === 'env') return '环境变量';
   if (input.has_api_key) return '本机免密钥';
   return '未配置密钥';
 }
@@ -170,26 +152,17 @@ interface EditorDraft {
   provider: ProviderKind;
   baseUrl: string;
   model: string;
-  apiKeyMode: 'key' | 'env';
-  apiKeyEnv: string;
   apiKey: string;
   clearApiKey: boolean;
   hasSavedApiKey: boolean;
-  contextWindowTokens: string;
   maxTokens: string;
-  autoCompactPercent: string;
+  anthropicVersion: string;
   reasoningEffort: '' | ReasoningEffort;
 }
 
 function createDraftFromProfile(profile: ProviderProfileView): EditorDraft {
   const provider = normalizeProviderKind(profile.provider);
   const hasSavedApiKey = Boolean(profile.has_saved_api_key);
-  const apiKeyMode: 'key' | 'env' =
-    hasSavedApiKey || profile.api_key_source === 'override'
-      ? 'key'
-      : profile.api_key_env?.trim()
-        ? 'env'
-        : 'key';
 
   return {
     mode: 'edit',
@@ -199,26 +172,17 @@ function createDraftFromProfile(profile: ProviderProfileView): EditorDraft {
     provider,
     baseUrl: profile.base_url || defaultBaseUrlForProvider(provider),
     model: profile.model,
-    apiKeyMode,
-    apiKeyEnv: profile.api_key_env ?? '',
     apiKey: '',
     clearApiKey: false,
     hasSavedApiKey,
-    contextWindowTokens: profile.context_window_tokens ? String(profile.context_window_tokens) : '',
     maxTokens: String(profile.max_tokens || 8192),
-    autoCompactPercent: String(profile.auto_compact_percent || 80),
+    anthropicVersion: profile.anthropic_version ?? '',
     reasoningEffort: normalizeEffortSelect(profile.reasoning_effort),
   };
 }
 
 function createNewDraft(seedConfig?: ProviderConfig | null): EditorDraft {
   const provider: ProviderKind = normalizeProviderKind(seedConfig?.provider ?? 'openai-chat');
-  const apiKeyMode: 'key' | 'env' =
-    seedConfig?.api_key_source === 'override'
-      ? 'key'
-      : seedConfig?.api_key_env?.trim()
-        ? 'env'
-        : 'key';
 
   return {
     mode: 'create',
@@ -228,16 +192,11 @@ function createNewDraft(seedConfig?: ProviderConfig | null): EditorDraft {
     provider,
     baseUrl: seedConfig?.base_url || defaultBaseUrlForProvider(provider),
     model: seedConfig?.model ?? '',
-    apiKeyMode,
-    apiKeyEnv: seedConfig?.api_key_env || defaultApiKeyEnvForProvider(provider),
     apiKey: '',
     clearApiKey: false,
     hasSavedApiKey: false,
-    contextWindowTokens: seedConfig?.context_window_tokens
-      ? String(seedConfig.context_window_tokens)
-      : '',
     maxTokens: String(seedConfig?.max_tokens || 8192),
-    autoCompactPercent: String(seedConfig?.auto_compact_percent || 80),
+    anthropicVersion: seedConfig?.anthropic_version ?? '',
     reasoningEffort: normalizeEffortSelect(seedConfig?.reasoning_effort),
   };
 }
@@ -246,7 +205,6 @@ export function ProviderProfilesSection({
   baseUrl,
   profiles,
   activeProfileId,
-  compactProfileId = null,
   currentConfig,
   locked = false,
   initialEditProfileId = null,
@@ -270,33 +228,7 @@ export function ProviderProfilesSection({
   const [probedModels, setProbedModels] = useState<ModelMetadata[]>([]);
   const [probeDone, setProbeDone] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [savingCompactProfile, setSavingCompactProfile] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-
-  const handleCompactProfileChange = async (nextId: string) => {
-    if (locked || savingCompactProfile) return;
-    const normalized = nextId.trim().length > 0 ? nextId.trim() : null;
-    setSavingCompactProfile(true);
-    setBanner(null);
-    try {
-      await setCompactProfile(normalized, baseUrl);
-      await onProfilesChanged?.();
-      const target = normalized ? profiles.find((p) => p.id === normalized) : null;
-      setBanner({
-        kind: 'neutral',
-        text: target
-          ? `上下文压缩辅助模型已设为「${getProfileLabel(target)}」（长对话压缩时将优先调用该模型）。`
-          : '已恢复默认压缩策略（本地确定性折叠，不额外消耗模型额度）。',
-      });
-    } catch (err) {
-      setBanner({
-        kind: 'error',
-        text: err instanceof Error ? err.message : '更新压缩辅助模型失败',
-      });
-    } finally {
-      setSavingCompactProfile(false);
-    }
-  };
 
   useEffect(() => {
     if (!initialEditProfileId) return;
@@ -427,19 +359,14 @@ export function ProviderProfilesSection({
     setProbeDone(false);
     try {
       const kind = normalizeProviderKind(editor.provider);
-      const trimmedEnv = editor.apiKeyEnv.trim();
       const trimmedKey = editor.apiKey.trim();
-      const isKeyMode = editor.apiKeyMode === 'key';
-      const isEnvMode = editor.apiKeyMode === 'env';
       const res = await probeProviderModels(
         {
           kind,
-          provider: kind,
           base_url: editor.baseUrl.trim(),
           model: editor.model.trim() || undefined,
-          ...(isKeyMode && !editor.clearApiKey && trimmedKey ? { api_key: trimmedKey } : {}),
-          ...(isEnvMode && trimmedEnv ? { api_key_env: trimmedEnv } : {}),
-          ...(editor.mode === 'edit' && isKeyMode && !editor.clearApiKey && editor.profileId.trim()
+          ...(!editor.clearApiKey && trimmedKey ? { api_key: trimmedKey } : {}),
+          ...(editor.mode === 'edit' && !editor.clearApiKey && editor.profileId.trim()
             ? { profile_id: editor.profileId.trim() }
             : {}),
         },
@@ -467,10 +394,6 @@ export function ProviderProfilesSection({
       return {
         ...prev,
         model: meta.id,
-        contextWindowTokens:
-          typeof meta.context_window === 'number' && meta.context_window > 0
-            ? String(meta.context_window)
-            : prev.contextWindowTokens,
         maxTokens:
           typeof meta.max_output_tokens === 'number' && meta.max_output_tokens > 0
             ? String(meta.max_output_tokens)
@@ -510,52 +433,32 @@ export function ProviderProfilesSection({
       return;
     }
 
-    const parsedCompact = Number(editor.autoCompactPercent);
-    if (!Number.isFinite(parsedCompact) || parsedCompact < 10 || parsedCompact > 95) {
-      setFormError('自动压缩阈值须在 10% ~ 95% 之间');
-      return;
-    }
-
-    const shouldClearContext = editor.contextWindowTokens.trim().length === 0;
-    let parsedContext: number | null = null;
-    if (!shouldClearContext) {
-      const n = Number(editor.contextWindowTokens);
-      if (!Number.isFinite(n) || n < 1024) {
-        setFormError('上下文窗口大小须不小于 1024');
-        return;
-      }
-      parsedContext = Math.round(n);
-    }
-
-    const shouldClearEffort = editor.reasoningEffort === '' || editor.reasoningEffort === 'off';
-    const isKeyMode = editor.apiKeyMode === 'key';
-    const isEnvMode = editor.apiKeyMode === 'env';
+    const resolvedEffort =
+      editor.reasoningEffort === '' || editor.reasoningEffort === 'off'
+        ? null
+        : editor.reasoningEffort;
     const trimmedKey = editor.apiKey.trim();
-    const trimmedEnv = editor.apiKeyEnv.trim();
-    const shouldClearSavedKey = editor.clearApiKey || (isEnvMode && editor.hasSavedApiKey);
+    const trimmedAnthropicVersion = editor.anthropicVersion.trim();
 
     setSaving(true);
     try {
       const res = await upsertProviderProfile(
         resolvedId,
         {
-          name: trimmedLabel,
           label: trimmedLabel,
           provider: kind,
           base_url: editor.baseUrl.trim(),
           model: kind === 'mock' ? editor.model.trim() || 'mock' : editor.model.trim(),
-          api_key_env: isEnvMode ? trimmedEnv || null : null,
-          ...(shouldClearSavedKey
+          ...(editor.clearApiKey
             ? { clear_api_key: true }
-            : isKeyMode && trimmedKey
+            : trimmedKey
               ? { api_key: trimmedKey }
               : {}),
-          context_window_tokens: shouldClearContext ? null : parsedContext,
-          ...(shouldClearContext ? { clear_context_window: true } : {}),
           max_tokens: Math.round(parsedMaxTokens),
-          auto_compact_percent: Math.round(parsedCompact),
-          reasoning_effort: shouldClearEffort ? null : editor.reasoningEffort,
-          ...(shouldClearEffort ? { clear_reasoning_effort: true } : {}),
+          ...(kind === 'anthropic-messages'
+            ? { anthropic_version: trimmedAnthropicVersion || null }
+            : {}),
+          reasoning_effort: resolvedEffort,
           activate: false,
         },
         baseUrl,
@@ -764,46 +667,12 @@ export function ProviderProfilesSection({
                 <div className="infra-muted flex flex-wrap items-center gap-x-3 gap-y-0.5">
                   <span className="infra-mono">{profile.model}</span>
                   {profile.base_url && <span className="infra-mono">{profile.base_url}</span>}
-                  {profile.context_window_tokens ? (
-                    <span>窗口 {Math.round(profile.context_window_tokens / 1000)}k</span>
-                  ) : null}
-                  <span>压缩 {profile.auto_compact_percent}%</span>
+                  <span>最大输出 {profile.max_tokens}</span>
                 </div>
               </li>
             );
           })}
         </ul>
-      )}
-
-      {profiles.length > 0 && (
-        <div
-          className="infra-list-item space-y-2"
-          data-testid="compact-profile-setting"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <label htmlFor="compact-profile-select" className="infra-label">
-                上下文压缩辅助模型（可选）
-              </label>
-              <p className="provider-hint-inline">
-                触发长对话压缩时单独调用廉价/快速模型生成摘要；默认走本地确定性折叠，零额度消耗。
-              </p>
-            </div>
-          </div>
-          <CustomSelect<string>
-            id="compact-profile-select"
-            value={compactProfileId ?? ''}
-            disabled={locked || savingCompactProfile}
-            options={[
-              { value: '', label: '默认（本地确定性折叠，不消耗模型额度）' },
-              ...profiles.map((profile) => ({
-                value: profile.id,
-                label: `${getProfileLabel(profile)} · ${profile.model}`,
-              })),
-            ]}
-            onChange={(nextValue) => void handleCompactProfileChange(nextValue)}
-          />
-        </div>
       )}
 
       {editor && !locked && (
@@ -891,11 +760,6 @@ export function ProviderProfilesSection({
                       ...prev,
                       provider: nextProvider,
                       baseUrl: nextBaseUrl,
-                      apiKeyEnv:
-                        !prev.apiKeyEnv.trim() ||
-                        prev.apiKeyEnv === defaultApiKeyEnvForProvider(prev.provider)
-                          ? defaultApiKeyEnvForProvider(nextProvider)
-                          : prev.apiKeyEnv,
                       model: nextProvider === 'mock' && !prev.model ? 'mock' : prev.model,
                     };
                   });
@@ -925,63 +789,26 @@ export function ProviderProfilesSection({
 
           {editor.provider !== 'mock' && (
             <div className="infra-field">
-              <div className="provider-field-head">
-                <span className="infra-label">密钥模式</span>
-                <div className="infra-seg-group" role="group" aria-label="档案密钥模式">
-                  <button
-                    type="button"
-                    className="infra-seg-btn"
-                    aria-pressed={editor.apiKeyMode === 'key'}
-                    onClick={() =>
-                      setEditor((prev) => (prev ? { ...prev, apiKeyMode: 'key' } : prev))
-                    }
-                  >
-                    直接填写 API Key
-                  </button>
-                  <button
-                    type="button"
-                    className="infra-seg-btn"
-                    aria-pressed={editor.apiKeyMode === 'env'}
-                    onClick={() =>
-                      setEditor((prev) => (prev ? { ...prev, apiKeyMode: 'env' } : prev))
-                    }
-                  >
-                    引用环境变量
-                  </button>
-                </div>
-              </div>
-
-              {editor.apiKeyMode === 'key' ? (
-                <input
-                  id="profile-editor-api-key"
-                  aria-label="API Key（可选）"
-                  type="password"
-                  autoComplete="off"
-                  className="infra-input infra-mono"
-                  disabled={editor.clearApiKey}
-                  value={editor.apiKey}
-                  onChange={(e) =>
-                    setEditor((prev) => (prev ? { ...prev, apiKey: e.target.value } : prev))
-                  }
-                  placeholder={
-                    editor.hasSavedApiKey
-                      ? '已保存密钥，留空保持不变'
-                      : '粘贴 API Key（仅提交给本机后端托管）'
-                  }
-                />
-              ) : (
-                <input
-                  id="profile-editor-api-key-env"
-                  aria-label="密钥环境变量名"
-                  type="text"
-                  className="infra-input infra-mono"
-                  value={editor.apiKeyEnv}
-                  onChange={(e) =>
-                    setEditor((prev) => (prev ? { ...prev, apiKeyEnv: e.target.value } : prev))
-                  }
-                  placeholder="例如 DEEPSEEK_API_KEY"
-                />
-              )}
+              <label htmlFor="profile-editor-api-key" className="infra-label">
+                API Key（可选）
+              </label>
+              <input
+                id="profile-editor-api-key"
+                aria-label="API Key（可选）"
+                type="password"
+                autoComplete="off"
+                className="infra-input infra-mono"
+                disabled={editor.clearApiKey}
+                value={editor.apiKey}
+                onChange={(e) =>
+                  setEditor((prev) => (prev ? { ...prev, apiKey: e.target.value } : prev))
+                }
+                placeholder={
+                  editor.hasSavedApiKey
+                    ? '已保存密钥，留空保持不变'
+                    : '粘贴 API Key（仅提交给本机后端托管）'
+                }
+              />
 
               {editor.hasSavedApiKey && (
                 <label className="provider-clear-key-toggle">
@@ -1000,7 +827,7 @@ export function ProviderProfilesSection({
                       )
                     }
                   />
-                  <span>清除已保存密钥（回退到环境变量）</span>
+                  <span>清除已保存密钥</span>
                 </label>
               )}
             </div>
@@ -1068,25 +895,6 @@ export function ProviderProfilesSection({
 
           <div className="provider-form-grid">
             <div className="infra-field">
-              <label htmlFor="profile-editor-context" className="infra-label">
-                上下文窗口（tokens）
-              </label>
-              <input
-                id="profile-editor-context"
-                type="number"
-                min={1024}
-                className="infra-input infra-mono"
-                value={editor.contextWindowTokens}
-                onChange={(e) =>
-                  setEditor((prev) =>
-                    prev ? { ...prev, contextWindowTokens: e.target.value } : prev,
-                  )
-                }
-                placeholder="留空自动推断（>= 1024）"
-              />
-            </div>
-
-            <div className="infra-field">
               <label htmlFor="profile-editor-max-tokens" className="infra-label">
                 最大输出长度（tokens）
               </label>
@@ -1100,28 +908,6 @@ export function ProviderProfilesSection({
                   setEditor((prev) => (prev ? { ...prev, maxTokens: e.target.value } : prev))
                 }
               />
-            </div>
-          </div>
-
-          <div className="provider-form-grid">
-            <div className="infra-field">
-              <label htmlFor="profile-editor-compact-pct" className="infra-label">
-                自动压缩阈值（%）
-              </label>
-              <input
-                id="profile-editor-compact-pct"
-                type="number"
-                min={10}
-                max={95}
-                className="infra-input infra-mono"
-                value={editor.autoCompactPercent}
-                onChange={(e) =>
-                  setEditor((prev) =>
-                    prev ? { ...prev, autoCompactPercent: e.target.value } : prev,
-                  )
-                }
-              />
-              <span className="provider-hint-inline">联动输入坞上下文圆环预警阈值（10~95%）</span>
             </div>
 
             <div className="infra-field">
@@ -1146,6 +932,26 @@ export function ProviderProfilesSection({
               )}
             </div>
           </div>
+
+          {editor.provider === 'anthropic-messages' && (
+            <div className="infra-field">
+              <label htmlFor="profile-editor-anthropic-version" className="infra-label">
+                Anthropic Version（可选）
+              </label>
+              <input
+                id="profile-editor-anthropic-version"
+                type="text"
+                className="infra-input infra-mono"
+                value={editor.anthropicVersion}
+                onChange={(e) =>
+                  setEditor((prev) =>
+                    prev ? { ...prev, anthropicVersion: e.target.value } : prev,
+                  )
+                }
+                placeholder="留空使用默认版本（例如 2023-06-01）"
+              />
+            </div>
+          )}
 
           {formError && (
             <div className="infra-banner infra-banner--error" role="alert">

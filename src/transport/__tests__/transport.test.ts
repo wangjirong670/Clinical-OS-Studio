@@ -3,7 +3,6 @@ import { ApiError, checkHealth, normalizeProviderKind, toBackendProviderKind } f
 import {
   createLedger,
   deleteBranch,
-  deleteLedger,
   exportLedgerMain,
   getBranchDiff,
   getBranchFiles,
@@ -15,7 +14,6 @@ import {
   mergeBranch,
   previewBranch,
   saveBranchProposal,
-  updateLedgerMeta,
 } from '../ledgers';
 import {
   addSourceMount,
@@ -26,35 +24,19 @@ import {
 } from '../sources';
 import {
   activateProviderProfile,
-  deleteMcpServer,
-  deletePlugin,
   deleteProviderProfile,
   getDoctorReport,
   getOperatorInstructions,
-  importMcpJson,
-  importPlugin,
-  listMcpServers,
-  listPlugins,
   listProviderProfiles,
   probeProviderModels,
   reloadMcp,
-  reloadPlugins,
-  setCompactProfile,
-  setPluginEnabled,
   updateOperatorInstructions,
   updateProviderConfig,
-  upsertMcpServer,
   upsertProviderProfile,
 } from '../system';
 import { resetSession, streamChat } from '../chat';
 import { getSession, listSessions, restoreSession } from '../sessions';
-import {
-  createAttachmentFolder,
-  finalizeAttachmentFolder,
-  getAttachmentUrl,
-  uploadAttachment,
-  uploadFolderFile,
-} from '../attachments';
+import { getAttachmentUrl, uploadAttachment } from '../attachments';
 import type { StreamEvent, VerifyReport } from '../types';
 
 const BASE = 'http://127.0.0.1:4321';
@@ -560,7 +542,7 @@ describe('sessions scope query params', () => {
 });
 
 describe('attachments query construction', () => {
-  it('uses ?filename= for single attachments and ?rel_path= for folder files', async () => {
+  it('uses ?filename= for single attachments and builds attachment URLs cleanly', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     fetchMock.mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify({ ok: true, id: 'att-1' }), { status: 200 })),
@@ -573,19 +555,6 @@ describe('attachments query construction', () => {
     expect(new Headers(singleInit?.headers).get('Content-Type')).toBe('image/png');
 
     expect(getAttachmentUrl('sha256.png', BASE)).toBe(`${BASE}/api/attachments/sha256.png`);
-
-    await createAttachmentFolder('labs', BASE);
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/attachments/folders`);
-
-    await uploadFolderFile('dir-123', 'sub/cbc.txt', new Blob(['WBC 6.1'], { type: 'text/plain' }), undefined, BASE);
-    expect(fetchMock.mock.calls[2]?.[0]).toBe(
-      `${BASE}/api/attachments/folders/dir-123/files?rel_path=sub%2Fcbc.txt`,
-    );
-
-    await finalizeAttachmentFolder('dir-123', BASE);
-    expect(fetchMock.mock.calls[3]?.[0]).toBe(
-      `${BASE}/api/attachments/folders/dir-123/finalize`,
-    );
   });
 });
 
@@ -810,7 +779,6 @@ describe('M2 archive, source mount & system REST clients', () => {
         JSON.stringify({
           has_api_key: true,
           api_key_source: 'override',
-          api_key_env: 'ANTHROPIC_API_KEY',
           config_source: 'SavedConfig',
           provider: 'anthropic-messages',
           base_url: 'https://api.anthropic.com',
@@ -832,8 +800,6 @@ describe('M2 archive, source mount & system REST clients', () => {
         base_url: 'https://api.anthropic.com',
         model: 'claude-test',
         max_tokens: 8192,
-        auto_compact_percent: 80,
-        input_modalities: ['text', 'image'],
       },
       BASE,
     );
@@ -948,7 +914,6 @@ describe('M2 archive, source mount & system REST clients', () => {
       base_url: 'https://api.deepseek.com/v1',
       model: 'deepseek-chat',
       model_display_name: 'DeepSeek Chat',
-      api_key_env: 'DEEPSEEK_API_KEY',
       has_api_key: true,
       has_saved_api_key: true,
       api_key_source: 'override' as const,
@@ -962,7 +927,6 @@ describe('M2 archive, source mount & system REST clients', () => {
     const sampleConfig = {
       has_api_key: true,
       api_key_source: 'override',
-      api_key_env: 'DEEPSEEK_API_KEY',
       config_source: 'SavedConfig',
       provider: 'openai-chat' as const,
       base_url: 'https://api.deepseek.com/v1',
@@ -1141,65 +1105,6 @@ describe('LuoYin v0.1.2 ABI: ledgers metadata & delete', () => {
     expect(detail.can_delete).toBe(false);
   });
 
-  it('calls PATCH /api/ledgers/{id} and DELETE /api/ledgers/{id}', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch');
-    fetchMock
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            ledger: {
-              ledger_id: 'case/1',
-              name: 'raw-dir',
-              display_name: '李某复诊',
-              archived: true,
-              archived_at: '2026-12-21T10:00:00Z',
-              sealed_count: 0,
-              can_delete: true,
-              main_head: '0000',
-              main_monotonicity: { status: 'unchecked' },
-            },
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            deleted: true,
-            ledger_id: 'case/1',
-            deleted_sessions: 4,
-          }),
-          { status: 200 },
-        ),
-      );
-
-    const updated = await updateLedgerMeta(
-      'case/1',
-      { display_name: '李某复诊', archived: true },
-      BASE,
-    );
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/ledgers/case%2F1`);
-    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PATCH');
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
-      display_name: '李某复诊',
-      archived: true,
-    });
-    expect(updated.ok).toBe(true);
-    expect(updated.ledger.display_name).toBe('李某复诊');
-    expect(updated.ledger.archived).toBe(true);
-
-    const deleted = await deleteLedger('case/1', BASE);
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/ledgers/case%2F1`);
-    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('DELETE');
-    expect(deleted).toEqual({
-      ok: true,
-      deleted: true,
-      ledger_id: 'case/1',
-      deleted_sessions: 4,
-    });
-  });
 });
 
 describe('LuoYin v0.1.2 ABI: provider protocol alignment', () => {
@@ -1219,7 +1124,7 @@ describe('LuoYin v0.1.2 ABI: provider protocol alignment', () => {
     expect(toBackendProviderKind('mock')).toBe('mock');
   });
 
-  it('normalizes snake_case provider in health, sends kind + api_key_env on probe, aligns label <-> name, and clears nullable fields', async () => {
+  it('normalizes snake_case provider in health, sends only real LuoYin fields on probe/upsert, and aligns label <-> name', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     fetchMock
       .mockResolvedValueOnce(
@@ -1249,7 +1154,6 @@ describe('LuoYin v0.1.2 ABI: provider protocol alignment', () => {
                 kind: 'anthropic_messages',
                 base_url: 'https://api.anthropic.com',
                 model: 'claude-sonnet-4',
-                api_key_env: 'ANTHROPIC_API_KEY',
                 has_api_key: true,
               },
             ],
@@ -1300,15 +1204,14 @@ describe('LuoYin v0.1.2 ABI: provider protocol alignment', () => {
       {
         provider: 'openai-responses',
         base_url: 'https://api.openai.com/v1',
-        api_key_env: 'OPENAI_API_KEY',
+        api_key: 'sk-probe',
       },
       BASE,
     );
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
       base_url: 'https://api.openai.com/v1',
       kind: 'openai_responses',
-      provider: 'openai_responses',
-      api_key_env: 'OPENAI_API_KEY',
+      api_key: 'sk-probe',
     });
 
     const listRes = await listProviderProfiles(BASE);
@@ -1319,27 +1222,25 @@ describe('LuoYin v0.1.2 ABI: provider protocol alignment', () => {
     const upsertRes = await upsertProviderProfile(
       'p1',
       {
-        name: '响应主力',
+        label: '响应主力',
         provider: 'openai-responses',
         base_url: 'https://api.openai.com/v1',
         model: 'gpt-5',
         reasoning_effort: null,
-        clear_reasoning_effort: true,
-        context_window_tokens: null,
-        clear_context_window: true,
+        max_tokens: 8192,
+        anthropic_version: '2023-06-01',
       },
       BASE,
     );
     const sentBody = JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body));
-    expect(sentBody).toMatchObject({
-      name: '响应主力',
+    expect(sentBody).toEqual({
       label: '响应主力',
-      provider: 'openai_responses',
       kind: 'openai_responses',
+      base_url: 'https://api.openai.com/v1',
+      model: 'gpt-5',
       reasoning_effort: null,
-      clear_reasoning_effort: true,
-      context_window_tokens: null,
-      clear_context_window: true,
+      max_tokens: 8192,
+      anthropic_version: '2023-06-01',
     });
     expect(upsertRes.profile.provider).toBe('openai-responses');
     expect(upsertRes.profile.name).toBe('响应主力');
@@ -1350,116 +1251,6 @@ describe('LuoYin v0.1.2 ABI: provider protocol alignment', () => {
     expect(activated.active_profile_id).toBe('p1');
   });
 
-  it('does not inject clear flags when nullable fields are omitted on upsert', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          ok: true,
-          profile: {
-            id: 'p2',
-            label: '保留参数',
-            kind: 'openai_chat',
-            base_url: 'https://api.deepseek.com/v1',
-            model: 'deepseek-chat',
-          },
-          provider_config: {
-            kind: 'openai_chat',
-            model: 'deepseek-chat',
-          },
-        }),
-        { status: 200 },
-      ),
-    );
-
-    await upsertProviderProfile(
-      'p2',
-      {
-        name: '保留参数',
-        provider: 'openai_chat',
-        base_url: 'https://api.deepseek.com/v1',
-        model: 'deepseek-chat',
-      },
-      BASE,
-    );
-    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-    expect(body.clear_reasoning_effort).toBeUndefined();
-    expect(body.clear_context_window).toBeUndefined();
-    expect(body.kind).toBe('openai_chat');
-    expect(body.label).toBe('保留参数');
-  });
-
-  it('preserves explicit api_key_env: null and clear_api_key: true on upsert, and omits absent credentials on probe', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch');
-    fetchMock
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            profile: {
-              id: 'local-no-auth',
-              label: '本地模型',
-              kind: 'openai_chat',
-              base_url: 'http://127.0.0.1:11434/v1',
-              model: 'qwen2.5',
-            },
-            provider_config: {
-              kind: 'openai_chat',
-              model: 'qwen2.5',
-            },
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ reachable: true, models: [] }), { status: 200 }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ reachable: true, models: [] }), { status: 200 }),
-      );
-
-    await upsertProviderProfile(
-      'local-no-auth',
-      {
-        name: '本地模型',
-        provider: 'openai-chat',
-        base_url: 'http://127.0.0.1:11434/v1',
-        model: 'qwen2.5',
-        api_key_env: null,
-        clear_api_key: true,
-      },
-      BASE,
-    );
-    const upsertBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-    expect(Object.prototype.hasOwnProperty.call(upsertBody, 'api_key_env')).toBe(true);
-    expect(upsertBody.api_key_env).toBeNull();
-    expect(upsertBody.clear_api_key).toBe(true);
-
-    // Probe without api_key_env must not send api_key_env
-    await probeProviderModels(
-      {
-        provider: 'openai-chat',
-        base_url: 'http://127.0.0.1:11434/v1',
-        api_key: 'sk-direct',
-      },
-      BASE,
-    );
-    const probeKeyOnlyBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
-    expect(Object.prototype.hasOwnProperty.call(probeKeyOnlyBody, 'api_key_env')).toBe(false);
-    expect(probeKeyOnlyBody.api_key).toBe('sk-direct');
-
-    // Probe without api_key must not send api_key
-    await probeProviderModels(
-      {
-        provider: 'openai-chat',
-        base_url: 'https://api.deepseek.com/v1',
-        api_key_env: 'DEEPSEEK_API_KEY',
-      },
-      BASE,
-    );
-    const probeEnvOnlyBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body));
-    expect(Object.prototype.hasOwnProperty.call(probeEnvOnlyBody, 'api_key')).toBe(false);
-    expect(probeEnvOnlyBody.api_key_env).toBe('DEEPSEEK_API_KEY');
-  });
 });
 
 describe('LuoYin v0.1.2 ABI: MCP & Plugins management', () => {
@@ -1536,212 +1327,4 @@ describe('LuoYin v0.1.2 ABI: MCP & Plugins management', () => {
     expect(reloaded.mcp.initialized).toBe(true);
   });
 
-  it('calls MCP CRUD and import-json endpoints accurately', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch');
-    fetchMock
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            mcp_servers: [sampleMcpServer],
-            mcp_warnings: ['server timeout fallback'],
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ ok: true, server: sampleMcpServer, mcp_servers: [sampleMcpServer] }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            imported: ['lis-reader'],
-            skipped: [],
-            mcp_servers: [sampleMcpServer],
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ ok: true, name: 'lis-reader', deleted: true, mcp_servers: [] }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            mcp_servers: [sampleMcpServer],
-            warnings: ['primary warn'],
-            mcp_warnings: ['fallback warn'],
-          }),
-          { status: 200 },
-        ),
-      );
-
-    const listed = await listMcpServers(BASE);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/mcp/servers`);
-    expect(listed.mcp_servers).toHaveLength(1);
-    expect(listed.warnings).toEqual(['server timeout fallback']);
-
-    const upserted = await upsertMcpServer(
-      'lis/reader',
-      { transport: 'stdio', command: 'npx', args: ['-y', 'lis-mcp'], read_only: true },
-      BASE,
-    );
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/mcp/servers/lis%2Freader`);
-    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({
-      type: 'stdio',
-      transport: 'stdio',
-      command: 'npx',
-      args: ['-y', 'lis-mcp'],
-      read_only: true,
-    });
-    expect(upserted.server?.name).toBe('lis-reader');
-
-    const rawJson = JSON.stringify({ mcpServers: { 'lis-reader': { command: 'npx' } } });
-    const imported = await importMcpJson(rawJson, true, BASE);
-    expect(fetchMock.mock.calls[2]?.[0]).toBe(`${BASE}/api/mcp/servers/import-json`);
-    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('POST');
-    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
-      raw_json: rawJson,
-      overwrite: true,
-    });
-    expect(imported.imported).toEqual(['lis-reader']);
-
-    const deleted = await deleteMcpServer('lis-reader', BASE);
-    expect(fetchMock.mock.calls[3]?.[0]).toBe(`${BASE}/api/mcp/servers/lis-reader`);
-    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('DELETE');
-    expect(deleted.deleted).toBe(true);
-    expect(deleted.mcp_servers).toEqual([]);
-
-    const listedPreferWarnings = await listMcpServers(BASE);
-    expect(listedPreferWarnings.warnings).toEqual(['primary warn']);
-  });
-
-  it('calls Plugins list, import, enable/disable, delete, and reload endpoints accurately', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch');
-    fetchMock
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ ok: true, plugins: [samplePlugin] }), { status: 200 }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ ok: true, plugin: samplePlugin, plugins: [samplePlugin] }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            name: 'ortho-kit',
-            enabled: false,
-            plugin: { ...samplePlugin, enabled: false },
-            plugins: [{ ...samplePlugin, enabled: false }],
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ ok: true, name: 'ortho-kit', deleted: true, plugins: [] }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ ok: true, plugins: [samplePlugin], mcp_servers: [sampleMcpServer] }),
-          { status: 200 },
-        ),
-      );
-
-    const listed = await listPlugins(BASE);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/plugins`);
-    expect(listed.plugins[0]?.has_mcp).toBe(true);
-
-    const imported = await importPlugin('C:/plugins/ortho-kit', true, BASE);
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/plugins/import`);
-    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
-      source_path: 'C:/plugins/ortho-kit',
-      overwrite: true,
-    });
-    expect(imported.plugin?.name).toBe('ortho-kit');
-
-    const toggled = await setPluginEnabled('ortho-kit', false, BASE);
-    expect(fetchMock.mock.calls[2]?.[0]).toBe(`${BASE}/api/plugins/ortho-kit`);
-    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('PATCH');
-    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({ enabled: false });
-    expect(toggled.enabled).toBe(false);
-    expect(toggled.plugins[0]?.enabled).toBe(false);
-
-    const deleted = await deletePlugin('ortho-kit', BASE);
-    expect(fetchMock.mock.calls[3]?.[0]).toBe(`${BASE}/api/plugins/ortho-kit`);
-    expect(fetchMock.mock.calls[3]?.[1]?.method).toBe('DELETE');
-    expect(deleted.deleted).toBe(true);
-
-    const reloaded = await reloadPlugins(BASE);
-    expect(fetchMock.mock.calls[4]?.[0]).toBe(`${BASE}/api/plugins/reload`);
-    expect(fetchMock.mock.calls[4]?.[1]?.method).toBe('POST');
-    expect(reloaded.plugins).toHaveLength(1);
-    expect(reloaded.mcp_servers).toEqual([sampleMcpServer]);
-  });
-
-  it('reads compact_profile_id from listProviderProfiles and updates it via setCompactProfile', async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            active_profile_id: 'main-pro',
-            compact_profile_id: 'cheap-flash',
-            profiles: [],
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            compact_profile_id: 'cheap-flash',
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            compact_profile_id: null,
-          }),
-          { status: 200 },
-        ),
-      );
-
-    const listRes = await listProviderProfiles(BASE);
-    expect(listRes.compact_profile_id).toBe('cheap-flash');
-
-    const setRes = await setCompactProfile('cheap-flash', BASE);
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/provider/compact-profile`);
-    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
-      profile_id: 'cheap-flash',
-    });
-    expect(setRes.compact_profile_id).toBe('cheap-flash');
-
-    const cleared = await setCompactProfile(null, BASE);
-    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
-      profile_id: null,
-    });
-    expect(cleared.compact_profile_id).toBeNull();
-  });
 });

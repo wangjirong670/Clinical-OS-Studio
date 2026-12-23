@@ -1,7 +1,5 @@
 import {
   AlertTriangle,
-  Archive,
-  ArchiveRestore,
   BookOpen,
   CheckSquare,
   ChevronDown,
@@ -76,17 +74,6 @@ export interface LeftSidebarProps {
   onStartNewDraftInCase?: (caseId: string) => void;
   onSelectCase: (caseId: string) => void;
   onCreateCase: (name: string) => Promise<{ ok: boolean; error?: string }>;
-  onRenameCase?: (
-    caseId: string,
-    displayName: string | null,
-  ) => Promise<{ ok: boolean; error?: string }>;
-  onArchiveCase?: (
-    caseId: string,
-    archived: boolean,
-  ) => Promise<{ ok: boolean; error?: string }>;
-  onDeleteCase?: (
-    caseId: string,
-  ) => Promise<{ ok: boolean; error?: string; deletedSessions?: number }>;
   onSelectSession: (sessionId: string, scope?: { caseId: string; branch: string }) => void;
   onDeleteSessions?: (
     targets: SessionActionTarget[],
@@ -102,12 +89,6 @@ interface SessionMenuState {
   x: number;
   y: number;
   target: SessionActionTarget;
-}
-
-interface CaseMenuState {
-  x: number;
-  y: number;
-  item: CaseSummary;
 }
 
 export function LeftSidebar({
@@ -128,9 +109,6 @@ export function LeftSidebar({
   onStartNewDraftInCase,
   onSelectCase,
   onCreateCase,
-  onRenameCase,
-  onArchiveCase,
-  onDeleteCase,
   onSelectSession,
   onDeleteSessions,
   onExportSessions,
@@ -164,15 +142,6 @@ export function LeftSidebar({
     loadSessionMetaMap(),
   );
   const [contextMenu, setContextMenu] = useState<SessionMenuState | null>(null);
-  const [caseMenu, setCaseMenu] = useState<CaseMenuState | null>(null);
-  const [archivedExpanded, setArchivedExpanded] = useState(false);
-  const [renamingCase, setRenamingCase] = useState<CaseSummary | null>(null);
-  const [caseRenameDraft, setCaseRenameDraft] = useState('');
-  const [caseRenameError, setCaseRenameError] = useState<string | null>(null);
-  const [submittingCaseRename, setSubmittingCaseRename] = useState(false);
-  const [confirmDeleteCase, setConfirmDeleteCase] = useState<CaseSummary | null>(null);
-  const [deletingCase, setDeletingCase] = useState(false);
-  const [caseDeleteError, setCaseDeleteError] = useState<string | null>(null);
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [multiSelectMode, setMultiSelectMode] = useState(false);
@@ -189,36 +158,6 @@ export function LeftSidebar({
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const popoverRef = useRef<HTMLDivElement>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
-  const caseMenuRef = useRef<HTMLDivElement>(null);
-
-  const activeCases = useMemo(() => cases.filter((c) => !c.archived), [cases]);
-  const archivedCases = useMemo(() => cases.filter((c) => Boolean(c.archived)), [cases]);
-
-  useEffect(() => {
-    if (activeCaseId && archivedCases.some((c) => c.ledger_id === activeCaseId)) {
-      setArchivedExpanded(true);
-    }
-  }, [activeCaseId, archivedCases]);
-
-  useEffect(() => {
-    if (!caseMenu) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (caseMenuRef.current && !caseMenuRef.current.contains(e.target as Node)) {
-        setCaseMenu(null);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setCaseMenu(null);
-      }
-    };
-    window.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [caseMenu]);
 
   useEffect(() => {
     setDraftUrl(baseUrl);
@@ -286,7 +225,6 @@ export function LeftSidebar({
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    setCaseMenu(null);
     const menuWidth = 176;
     const menuHeight = 224;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -296,79 +234,11 @@ export function LeftSidebar({
     setContextMenu({ x, y, target });
   };
 
-  const openCaseContextMenu = (e: ReactMouseEvent, item: CaseSummary) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setContextMenu(null);
-    const menuWidth = 208;
-    const menuHeight = 168;
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const x = Math.max(8, Math.min(e.clientX, vw - menuWidth - 8));
-    const y = Math.max(8, Math.min(e.clientY, vh - menuHeight - 8));
-    setCaseMenu({ x, y, item });
-  };
-
-  const startRenameCase = (item: CaseSummary) => {
-    setCaseMenu(null);
-    setRenamingCase(item);
-    setCaseRenameDraft(item.display_name ?? '');
-    setCaseRenameError(null);
-  };
-
-  const handleSubmitRenameCase = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!renamingCase || !onRenameCase || submittingCaseRename) return;
-    setSubmittingCaseRename(true);
-    setCaseRenameError(null);
-    const trimmed = caseRenameDraft.trim();
-    const res = await onRenameCase(renamingCase.ledger_id, trimmed.length > 0 ? trimmed : null);
-    setSubmittingCaseRename(false);
-    if (res.ok) {
-      setRenamingCase(null);
-      setActionHint(trimmed.length > 0 ? '已更新病例显示名' : '已恢复默认目录名');
-    } else {
-      setCaseRenameError(res.error ?? '重命名病例失败');
-    }
-  };
-
-  const handleToggleArchiveCase = async (item: CaseSummary) => {
-    setCaseMenu(null);
-    if (!onArchiveCase) return;
-    const nextArchived = !item.archived;
-    const res = await onArchiveCase(item.ledger_id, nextArchived);
-    if (res.ok) {
-      setActionHint(nextArchived ? '已归档病例' : '已取消归档，可继续接诊');
-      if (nextArchived) {
-        setArchivedExpanded(true);
-      }
-    } else {
-      setActionHint(res.error ?? (nextArchived ? '归档病例失败' : '取消归档失败'));
-    }
-  };
-
-  const handleExecuteDeleteCase = async () => {
-    if (!confirmDeleteCase || !onDeleteCase || deletingCase) return;
-    setDeletingCase(true);
-    setCaseDeleteError(null);
-    const res = await onDeleteCase(confirmDeleteCase.ledger_id);
-    setDeletingCase(false);
-    if (res.ok) {
-      const displayName = getLedgerDisplayName(confirmDeleteCase);
-      setConfirmDeleteCase(null);
-      setActionHint(`已删除未落印病例「${displayName}」`);
-    } else {
-      setCaseDeleteError(res.error ?? '删除未落印病例失败');
-    }
-  };
-
   const renderCaseRow = (item: CaseSummary) => {
     const isActive = item.ledger_id === activeCaseId;
     const isExpanded = isActive && !collapsedCaseIds[item.ledger_id];
-    const isArchived = Boolean(item.archived);
     const displayLabel = getLedgerDisplayName(item);
     const hasAlias = Boolean(item.display_name?.trim() && item.display_name.trim() !== item.name);
-    const hasCaseMenu = Boolean(onRenameCase || onArchiveCase || onDeleteCase);
 
     const handleCaseRowClick = () => {
       if (isActive) {
@@ -390,7 +260,6 @@ export function LeftSidebar({
     return (
       <li key={item.ledger_id}>
         <div
-          onContextMenu={hasCaseMenu ? (e) => openCaseContextMenu(e, item) : undefined}
           className="group relative flex items-center gap-0.5"
           style={{
             backgroundColor: isActive ? 'var(--bg-selection)' : 'transparent',
@@ -406,7 +275,7 @@ export function LeftSidebar({
             className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
             style={{
               borderRadius: 'var(--radius-sm)',
-              color: isArchived ? 'var(--ink-secondary)' : 'var(--ink-primary)',
+              color: 'var(--ink-primary)',
               fontWeight: isActive ? 500 : 400,
               paddingBlock: 'var(--space-sidebar-row-y)',
               fontSize: 'var(--font-size-sidebar)',
@@ -425,39 +294,18 @@ export function LeftSidebar({
                 aria-hidden="true"
               />
             )}
-            {isArchived ? (
-              <Archive
-                className="h-3.5 w-3.5 shrink-0"
-                style={{ color: 'var(--ink-muted)' }}
-                aria-hidden="true"
-              />
-            ) : (
-              <FolderOpen
-                className="h-3.5 w-3.5 shrink-0"
-                style={{ color: 'var(--ink-secondary)' }}
-                aria-hidden="true"
-              />
-            )}
+            <FolderOpen
+              className="h-3.5 w-3.5 shrink-0"
+              style={{ color: 'var(--ink-secondary)' }}
+              aria-hidden="true"
+            />
             <span className="truncate">{displayLabel}</span>
           </button>
-
-          {hasCaseMenu && (
-            <button
-              type="button"
-              aria-label={`病例 ${displayLabel} 更多操作`}
-              title="更多操作（或右键点击）"
-              onClick={(e) => openCaseContextMenu(e, item)}
-              className="mr-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-[var(--bg-hover)] focus:opacity-100 group-hover:opacity-100"
-              style={{ color: 'var(--ink-muted)' }}
-            >
-              <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
         </div>
 
         {isExpanded && activeBranch && (
           <div className="mt-0.5 space-y-0.5 pl-6 pr-1">
-            {onStartNewDraftInCase && !isArchived && (
+            {onStartNewDraftInCase && (
               <button
                 type="button"
                 onClick={() => onStartNewDraftInCase(item.ledger_id)}
@@ -986,12 +834,12 @@ export function LeftSidebar({
             </form>
           )}
 
-          {activeCases.length === 0 ? (
+          {cases.length === 0 ? (
             <p className="px-2 py-1.5 text-xs" style={{ color: 'var(--ink-muted)' }}>
-              {archivedCases.length > 0 ? '暂无活跃病例' : '暂无病例'}
+              暂无病例
             </p>
           ) : (
-            <ul className="space-y-0.5">{activeCases.map(renderCaseRow)}</ul>
+            <ul className="space-y-0.5">{cases.map(renderCaseRow)}</ul>
           )}
         </section>
 
@@ -1033,36 +881,6 @@ export function LeftSidebar({
           )}
         </section>
 
-        {/* Collapsible archived cases group */}
-        {archivedCases.length > 0 && (
-          <section
-            aria-label="已归档病例"
-            className="mt-3 pt-2.5"
-            style={{ borderTop: '1px solid var(--border-subtle)' }}
-          >
-            <button
-              type="button"
-              aria-expanded={archivedExpanded}
-              onClick={() => setArchivedExpanded((v) => !v)}
-              className="flex w-full items-center gap-1.5 px-1.5 py-1 text-left text-[11px] font-medium tracking-wide transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-border)]"
-              style={{
-                borderRadius: 'var(--radius-sm)',
-                color: 'var(--ink-muted)',
-              }}
-            >
-              {archivedExpanded ? (
-                <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />
-              )}
-              <Archive className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span className="tabular-nums">已归档（{archivedCases.length}）</span>
-            </button>
-            {archivedExpanded && (
-              <ul className="mt-1 space-y-0.5">{archivedCases.map(renderCaseRow)}</ul>
-            )}
-          </section>
-        )}
       </div>
 
       {/* Transient non-blocking feedback hint */}
@@ -1194,246 +1012,6 @@ export function LeftSidebar({
                 <span>删除</span>
               </button>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Case right-click / overflow context menu */}
-      {caseMenu && (
-        <div
-          ref={caseMenuRef}
-          role="menu"
-          aria-label="病例操作菜单"
-          className="fixed z-50 w-52 p-1 text-xs"
-          style={{
-            left: `${caseMenu.x}px`,
-            top: `${caseMenu.y}px`,
-            backgroundColor: 'var(--bg-elevated)',
-            border: '1px solid var(--border-hairline)',
-            borderRadius: 'var(--radius-md)',
-            boxShadow: 'var(--shadow-popover)',
-            color: 'var(--ink-primary)',
-            transformOrigin: 'top left',
-            animation: 'paper-menu-in 120ms var(--ease-out)',
-          }}
-        >
-          {onRenameCase && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => startRenameCase(caseMenu.item)}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ borderRadius: 'var(--radius-sm)' }}
-            >
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>重命名</span>
-            </button>
-          )}
-
-          {onArchiveCase && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => void handleToggleArchiveCase(caseMenu.item)}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ borderRadius: 'var(--radius-sm)' }}
-            >
-              {caseMenu.item.archived ? (
-                <>
-                  <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>取消归档</span>
-                </>
-              ) : (
-                <>
-                  <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>归档</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {onDeleteCase && (() => {
-            const canDelete =
-              caseMenu.item.can_delete ?? (caseMenu.item.sealed_count ?? 0) === 0;
-            return (
-              <>
-                <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
-                {canDelete ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      const target = caseMenu.item;
-                      setCaseMenu(null);
-                      setCaseDeleteError(null);
-                      setConfirmDeleteCase(target);
-                    }}
-                    className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                    style={{ borderRadius: 'var(--radius-sm)', color: 'var(--color-fail)' }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>删除未落印病例</span>
-                  </button>
-                ) : (
-                  <div className="px-2.5 py-1.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled
-                      aria-disabled="true"
-                      title="已有确认·留痕记录，仅支持归档"
-                      className="flex w-full cursor-not-allowed items-center gap-2 text-left opacity-45"
-                      style={{ color: 'var(--ink-muted)' }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>删除未落印病例</span>
-                    </button>
-                    <p
-                      className="mt-1 pl-5 text-[10px] leading-snug"
-                      style={{ color: 'var(--ink-muted)' }}
-                    >
-                      已有确认·留痕记录，仅支持归档
-                    </p>
-                  </div>
-                )}
-              </>
-            );
-          })()}
-        </div>
-      )}
-
-      {/* Rename case modal */}
-      {renamingCase && (
-        <div
-          className="infra-scrim fixed inset-0 z-50 flex items-center justify-center px-4"
-          style={{
-            backgroundColor: 'var(--bg-scrim)',
-            animation: 'paper-scrim-in 140ms var(--ease-out)',
-          }}
-          onClick={() => {
-            if (!submittingCaseRename) setRenamingCase(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="重命名病例"
-            className="w-full max-w-sm space-y-3 p-4"
-            style={{
-              backgroundColor: 'var(--bg-modal)',
-              border: '1px solid var(--border-hairline)',
-              borderRadius: 'var(--radius-md)',
-              boxShadow: 'var(--shadow-modal)',
-              color: 'var(--ink-primary)',
-              animation: 'paper-modal-in 150ms var(--ease-out)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="space-y-1">
-              <h3 className="text-sm font-medium">重命名病例</h3>
-              <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
-                仅修改显示别名，不会改动底层目录（{renamingCase.name}）。留空可恢复默认目录名。
-              </p>
-            </div>
-            <form onSubmit={(e) => void handleSubmitRenameCase(e)} className="space-y-3">
-              <input
-                type="text"
-                aria-label="病例显示别名"
-                value={caseRenameDraft}
-                autoFocus
-                placeholder={renamingCase.name}
-                disabled={submittingCaseRename}
-                onChange={(e) => setCaseRenameDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape' && !submittingCaseRename) {
-                    setRenamingCase(null);
-                  }
-                }}
-                className="infra-input w-full"
-              />
-              {caseRenameError && (
-                <p className="text-xs" style={{ color: 'var(--color-fail)' }}>
-                  {caseRenameError}
-                </p>
-              )}
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={submittingCaseRename}
-                  onClick={() => setRenamingCase(null)}
-                  className="infra-btn infra-btn--ghost"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingCaseRename}
-                  className="infra-btn infra-btn--primary"
-                >
-                  {submittingCaseRename ? '保存中…' : '保存'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Confirm delete unsealed case modal */}
-      {confirmDeleteCase && (
-        <div
-          className="infra-scrim fixed inset-0 z-50 flex items-center justify-center px-4"
-          style={{
-            backgroundColor: 'var(--bg-scrim)',
-            animation: 'paper-scrim-in 140ms var(--ease-out)',
-          }}
-          onClick={() => {
-            if (!deletingCase) setConfirmDeleteCase(null);
-          }}
-        >
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-label="确认删除未落印病例"
-            className="w-full max-w-sm space-y-3 p-4"
-            style={{
-              backgroundColor: 'var(--bg-modal)',
-              border: '1px solid var(--color-fail-border)',
-              borderRadius: 'var(--radius-md)',
-              boxShadow: 'var(--shadow-modal)',
-              color: 'var(--ink-primary)',
-              animation: 'paper-modal-in 150ms var(--ease-out)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-sm font-medium" style={{ color: 'var(--color-fail)' }}>
-              删除未落印病例
-            </h3>
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-              将移除未落印草稿病例「{getLedgerDisplayName(confirmDeleteCase)}」及其名下临时会话，此操作不可撤销。
-            </p>
-            {caseDeleteError && (
-              <p className="text-xs" style={{ color: 'var(--color-fail)' }}>
-                {caseDeleteError}
-              </p>
-            )}
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={deletingCase}
-                onClick={() => setConfirmDeleteCase(null)}
-                className="infra-btn infra-btn--ghost"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={deletingCase}
-                onClick={() => void handleExecuteDeleteCase()}
-                className="infra-btn infra-btn--danger"
-              >
-                {deletingCase ? '删除中…' : '确认删除'}
-              </button>
-            </div>
           </div>
         </div>
       )}

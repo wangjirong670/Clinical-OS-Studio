@@ -3,7 +3,6 @@ import type {
   BranchDiffResponse,
   BranchFilesResponse,
   BranchInfo,
-  DeleteLedgerResponse,
   ExportLedgerResponse,
   LedgerDetail,
   LedgerSummary,
@@ -15,8 +14,6 @@ import type {
   SaveProposalRequest,
   SaveProposalResponse,
   TimelineView,
-  UpdateLedgerMetaInput,
-  UpdateLedgerMetaResponse,
   VerifyNoteResponse,
 } from './types';
 
@@ -75,44 +72,6 @@ export async function getLedger(ledgerId: string, baseUrl?: string): Promise<Led
     { method: 'GET', baseUrl },
   );
   return normalizeLedgerDetail(res.ledger);
-}
-
-export async function updateLedgerMeta(
-  ledgerId: string,
-  input: UpdateLedgerMetaInput,
-  baseUrl?: string,
-): Promise<UpdateLedgerMetaResponse> {
-  const res = await requestJson<{ ok: true; ledger: LedgerSummary }>(
-    `/api/ledgers/${encodeURIComponent(ledgerId)}`,
-    {
-      method: 'PATCH',
-      body: JSON.stringify(input),
-      baseUrl,
-    },
-  );
-  return {
-    ok: true,
-    ledger: normalizeLedgerSummary(res.ledger),
-  };
-}
-
-export async function deleteLedger(
-  ledgerId: string,
-  baseUrl?: string,
-): Promise<DeleteLedgerResponse> {
-  const res = await requestJson<DeleteLedgerResponse>(
-    `/api/ledgers/${encodeURIComponent(ledgerId)}`,
-    { method: 'DELETE', baseUrl },
-  );
-  return {
-    ok: true,
-    deleted: true,
-    ledger_id: typeof res.ledger_id === 'string' ? res.ledger_id : ledgerId,
-    deleted_sessions:
-      typeof res.deleted_sessions === 'number' && Number.isFinite(res.deleted_sessions)
-        ? res.deleted_sessions
-        : 0,
-  };
 }
 
 export async function listBranches(ledgerId: string, baseUrl?: string): Promise<BranchInfo[]> {

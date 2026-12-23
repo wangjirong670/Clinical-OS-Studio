@@ -65,57 +65,6 @@ export interface McpServerSummary {
   header_keys?: string[];
 }
 
-export interface UpsertMcpServerInput {
-  transport: 'stdio' | 'http' | string;
-  enabled?: boolean;
-  read_only?: boolean;
-  command?: string | null;
-  args?: string[];
-  env?: Record<string, string | null>;
-  clear_env_keys?: string[];
-  url?: string | null;
-  headers?: Record<string, string | null>;
-  clear_header_keys?: string[];
-  [key: string]: unknown;
-}
-
-export interface ListMcpServersResponse {
-  ok: true;
-  mcp_enabled?: boolean;
-  mcp_tool_count?: number;
-  warnings?: string[];
-  mcp_servers: McpServerSummary[];
-}
-
-export interface UpsertMcpServerResponse {
-  ok: true;
-  server?: McpServerSummary;
-  mcp_enabled?: boolean;
-  mcp_tool_count?: number;
-  warnings?: string[];
-  mcp_servers: McpServerSummary[];
-}
-
-export interface ImportMcpJsonResponse {
-  ok: true;
-  imported?: string[];
-  skipped?: string[];
-  mcp_enabled?: boolean;
-  mcp_tool_count?: number;
-  warnings?: string[];
-  mcp_servers: McpServerSummary[];
-}
-
-export interface DeleteMcpServerResponse {
-  ok: true;
-  name: string;
-  deleted: boolean;
-  mcp_enabled?: boolean;
-  mcp_tool_count?: number;
-  warnings?: string[];
-  mcp_servers: McpServerSummary[];
-}
-
 export interface McpDiagnosticItem {
   path: string;
   source: string;
@@ -136,62 +85,6 @@ export interface ReloadMcpResponse {
   warnings?: string[];
   mcp_servers: McpServerSummary[];
   mcp: McpSummary;
-}
-
-export interface ListPluginsResponse {
-  ok: true;
-  plugins: PluginInfo[];
-  diagnostics?: DoctorPluginDiagnostic[];
-  mcp_enabled?: boolean;
-  mcp_tool_count?: number;
-  mcp_warnings?: string[];
-  mcp_servers?: McpServerSummary[];
-}
-
-export interface ImportPluginResponse {
-  ok: true;
-  plugin?: PluginInfo;
-  plugins: PluginInfo[];
-  diagnostics?: DoctorPluginDiagnostic[];
-  mcp_enabled?: boolean;
-  mcp_tool_count?: number;
-  mcp_warnings?: string[];
-  mcp_servers?: McpServerSummary[];
-}
-
-export interface SetPluginEnabledResponse {
-  ok: true;
-  name?: string;
-  enabled?: boolean;
-  plugin?: PluginInfo;
-  plugins: PluginInfo[];
-  diagnostics?: DoctorPluginDiagnostic[];
-  mcp_enabled?: boolean;
-  mcp_tool_count?: number;
-  mcp_warnings?: string[];
-  mcp_servers?: McpServerSummary[];
-}
-
-export interface DeletePluginResponse {
-  ok: true;
-  name: string;
-  deleted: boolean;
-  plugins: PluginInfo[];
-  diagnostics?: DoctorPluginDiagnostic[];
-  mcp_enabled?: boolean;
-  mcp_tool_count?: number;
-  mcp_warnings?: string[];
-  mcp_servers?: McpServerSummary[];
-}
-
-export interface ReloadPluginsResponse {
-  ok: true;
-  plugins: PluginInfo[];
-  diagnostics?: DoctorPluginDiagnostic[];
-  mcp_enabled?: boolean;
-  mcp_tool_count?: number;
-  mcp_warnings?: string[];
-  mcp_servers?: McpServerSummary[];
 }
 
 export interface WorkspaceStatus {
@@ -222,24 +115,23 @@ export interface ModelProfileStatus {
   name: string;
   provider: ProviderKind;
   model: string;
-  api_key_env: string;
   key_ready: boolean;
 }
 
 export interface ProviderConfig {
   has_api_key: boolean;
   api_key_source: string;
-  api_key_env: string;
   config_source: string;
   provider: ProviderKind;
   base_url: string;
   model: string;
   model_display_name: string | null;
-  context_window_tokens: number | null;
+  context_window_tokens?: number | null;
   max_tokens: number;
   auto_compact_percent: number;
   input_modalities: string[];
   reasoning_effort?: ReasoningEffort | null;
+  anthropic_version?: string | null;
   active_profile_id?: string | null;
   persisted: boolean;
   model_profiles: ModelProfileStatus[];
@@ -255,46 +147,33 @@ export interface ProviderProfileView {
   base_url: string;
   model: string;
   model_display_name?: string | null;
-  api_key_env: string;
   has_api_key: boolean;
   has_saved_api_key: boolean;
   api_key_source: ApiKeySource;
-  context_window_tokens?: number | null;
   max_tokens: number;
   auto_compact_percent: number;
   input_modalities: string[];
   reasoning_effort?: ReasoningEffort | null;
+  anthropic_version?: string | null;
 }
 
 export interface ProviderProfilesListResponse {
   ok: true;
   active_profile_id: string | null;
-  compact_profile_id?: string | null;
   profiles: ProviderProfileView[];
 }
 
-export interface SetCompactProfileResponse {
-  ok: true;
-  compact_profile_id: string | null;
-}
-
 export interface UpsertProviderProfileInput {
-  name: string;
   label?: string;
+  name?: string;
   provider: ProviderKindInput;
   base_url: string;
   model: string;
-  model_display_name?: string | null;
-  api_key_env?: string | null;
   api_key?: string | null;
   clear_api_key?: boolean;
-  context_window_tokens?: number | null;
-  clear_context_window?: boolean;
   max_tokens?: number;
-  auto_compact_percent?: number;
-  input_modalities?: string[];
+  anthropic_version?: string | null;
   reasoning_effort?: ReasoningEffort | string | null;
-  clear_reasoning_effort?: boolean;
   activate?: boolean;
 }
 
@@ -325,7 +204,6 @@ export interface ProviderProbeInput {
   provider?: ProviderKindInput;
   kind?: ProviderKindInput;
   base_url: string;
-  api_key_env?: string;
   api_key?: string;
   model?: string;
   profile_id?: string;
@@ -342,16 +220,11 @@ export interface UpdateProviderConfigInput {
   provider: ProviderKindInput;
   base_url: string;
   model: string;
-  model_display_name?: string;
-  api_key_env?: string;
   api_key?: string;
-  context_window_tokens?: number | null;
-  clear_context_window?: boolean;
+  clear_api_key?: boolean;
   max_tokens: number;
-  auto_compact_percent: number;
-  input_modalities: string[];
+  anthropic_version?: string | null;
   reasoning_effort?: ReasoningEffort | string | null;
-  clear_reasoning_effort?: boolean;
 }
 
 export interface OperatorInstructionsView {
@@ -484,23 +357,6 @@ export interface LedgerSummary {
 }
 
 export type CaseSummary = LedgerSummary;
-
-export interface UpdateLedgerMetaInput {
-  display_name?: string | null;
-  archived?: boolean;
-}
-
-export interface UpdateLedgerMetaResponse {
-  ok: true;
-  ledger: LedgerSummary;
-}
-
-export interface DeleteLedgerResponse {
-  ok: true;
-  deleted: true;
-  ledger_id: string;
-  deleted_sessions: number;
-}
 
 export interface MainFileRef {
   blob_oid: string;
@@ -1037,29 +893,6 @@ export interface AttachmentPointer {
   bytes: number;
   kind: 'image' | 'file' | 'folder' | string;
   url: string;
-}
-
-export interface FolderCreateResponse {
-  id: string;
-  name: string;
-}
-
-export interface FolderFileResponse {
-  folder_id: string;
-  rel_path: string;
-  sha256: string;
-  bytes: number;
-  is_image: boolean;
-}
-
-export interface FolderFinalizeResponse {
-  id: string;
-  filename: string;
-  mime_type: string;
-  sha256: string;
-  bytes: number;
-  kind: 'folder' | string;
-  file_count: number;
 }
 
 export interface ApiErrorPayload {

@@ -72,24 +72,13 @@ export function ProviderConfigForm({
       initialConfig?.base_url ||
       defaultBaseUrlForProvider(normalizeProviderKind(initialConfig?.provider)),
   );
-  const [apiKeyMode, setApiKeyMode] = useState<'key' | 'env'>(() =>
-    initialConfig?.api_key_source === 'override'
-      ? 'key'
-      : initialConfig?.api_key_env
-        ? 'env'
-        : 'key',
-  );
   const [apiKey, setApiKey] = useState('');
-  const [apiKeyEnv, setApiKeyEnv] = useState(() => initialConfig?.api_key_env ?? '');
   const [model, setModel] = useState(() => initialConfig?.model ?? '');
-  const [contextWindowTokens, setContextWindowTokens] = useState<string>(() =>
-    initialConfig?.context_window_tokens ? String(initialConfig.context_window_tokens) : '',
-  );
   const [maxTokens, setMaxTokens] = useState<string>(() =>
     initialConfig?.max_tokens ? String(initialConfig.max_tokens) : '4096',
   );
-  const [autoCompactPercent, setAutoCompactPercent] = useState<string>(() =>
-    String(initialConfig?.auto_compact_percent ?? 80),
+  const [anthropicVersion, setAnthropicVersion] = useState<string>(
+    () => initialConfig?.anthropic_version ?? '',
   );
   const [reasoningEffort, setReasoningEffort] = useState<'' | ReasoningEffort>(() =>
     normalizeEffortSelect(initialConfig?.reasoning_effort),
@@ -110,27 +99,13 @@ export function ProviderConfigForm({
     setProvider(normalized);
     setServiceBaseUrl(initialConfig.base_url || defaultBaseUrlForProvider(normalized));
     setModel(initialConfig.model || '');
-    setContextWindowTokens(
-      initialConfig.context_window_tokens ? String(initialConfig.context_window_tokens) : '',
-    );
     setMaxTokens(initialConfig.max_tokens ? String(initialConfig.max_tokens) : '4096');
-    setAutoCompactPercent(String(initialConfig.auto_compact_percent ?? 80));
+    setAnthropicVersion(initialConfig.anthropic_version ?? '');
     setReasoningEffort(normalizeEffortSelect(initialConfig.reasoning_effort));
-    if (initialConfig.api_key_source === 'override') {
-      setApiKeyMode('key');
-    } else if (initialConfig.api_key_env) {
-      setApiKeyMode('env');
-    }
-    if (initialConfig.api_key_env) {
-      setApiKeyEnv(initialConfig.api_key_env);
-    }
   }, [initialConfig]);
 
   const applyModelMetadata = (meta: ModelMetadata) => {
     setModel(meta.id);
-    if (typeof meta.context_window === 'number' && meta.context_window > 0) {
-      setContextWindowTokens(String(meta.context_window));
-    }
     if (typeof meta.max_output_tokens === 'number' && meta.max_output_tokens > 0) {
       setMaxTokens(String(meta.max_output_tokens));
     }
@@ -146,15 +121,12 @@ export function ProviderConfigForm({
 
     try {
       const kind = normalizeProviderKind(provider);
-      const trimmedEnv = apiKeyEnv.trim();
       const result = await probeProviderModels(
         {
           kind,
-          provider: kind,
           base_url: serviceBaseUrl.trim(),
           model: model.trim() || undefined,
-          api_key: apiKeyMode === 'key' && apiKey.trim() ? apiKey.trim() : undefined,
-          api_key_env: apiKeyMode === 'env' && trimmedEnv ? trimmedEnv : undefined,
+          api_key: apiKey.trim() || undefined,
         },
         baseUrl,
       );
@@ -200,28 +172,15 @@ export function ProviderConfigForm({
     }
 
     const parsedMaxTokens = Number(maxTokens);
-    const parsedCompactPct = Number(autoCompactPercent);
-    const shouldClearContext = contextWindowTokens.trim().length === 0;
-    const parsedContextWindow = shouldClearContext ? null : Number(contextWindowTokens);
-
     if (!Number.isFinite(parsedMaxTokens) || parsedMaxTokens <= 0) {
       setSaveError('最大输出长度必须为正整数');
       return;
     }
-    if (!Number.isFinite(parsedCompactPct) || parsedCompactPct < 10 || parsedCompactPct > 95) {
-      setSaveError('自动压缩阈值必须在 10 到 95 之间');
-      return;
-    }
-    if (
-      parsedContextWindow !== null &&
-      (!Number.isFinite(parsedContextWindow) || parsedContextWindow < 1024)
-    ) {
-      setSaveError('上下文窗口长度不能小于 1024 tokens');
-      return;
-    }
 
-    const shouldClearEffort = reasoningEffort === '' || reasoningEffort === 'off';
     const kind = normalizeProviderKind(provider);
+    const trimmedAnthropicVersion = anthropicVersion.trim();
+    const resolvedEffort =
+      reasoningEffort === '' || reasoningEffort === 'off' ? null : reasoningEffort;
 
     setSaving(true);
     setSaveError(null);
@@ -233,18 +192,12 @@ export function ProviderConfigForm({
           provider: kind,
           base_url: trimmedUrl,
           model: trimmedModel,
-          api_key: apiKeyMode === 'key' && apiKey.trim() ? apiKey.trim() : undefined,
-          api_key_env: apiKeyMode === 'env' && apiKeyEnv.trim() ? apiKeyEnv.trim() : undefined,
-          context_window_tokens: shouldClearContext ? null : Math.round(parsedContextWindow!),
-          ...(shouldClearContext ? { clear_context_window: true } : {}),
+          ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
           max_tokens: Math.round(parsedMaxTokens),
-          auto_compact_percent: Math.round(parsedCompactPct),
-          input_modalities:
-            Array.isArray(initialConfig?.input_modalities) && initialConfig.input_modalities.length > 0
-              ? initialConfig.input_modalities
-              : ['text'],
-          reasoning_effort: shouldClearEffort ? null : reasoningEffort,
-          ...(shouldClearEffort ? { clear_reasoning_effort: true } : {}),
+          ...(kind === 'anthropic-messages'
+            ? { anthropic_version: trimmedAnthropicVersion || null }
+            : {}),
+          reasoning_effort: resolvedEffort,
         },
         baseUrl,
       );
@@ -308,56 +261,23 @@ export function ProviderConfigForm({
 
       {provider !== 'mock' && (
         <div className="infra-field">
-          <div className="provider-field-head">
-            <span className="infra-label">密钥来源</span>
-            <div className="infra-seg-group" role="group" aria-label="密钥来源方式">
-              <button
-                type="button"
-                className="infra-seg-btn"
-                aria-pressed={apiKeyMode === 'key'}
-                disabled={locked}
-                onClick={() => setApiKeyMode('key')}
-              >
-                直接填写 API Key
-              </button>
-              <button
-                type="button"
-                className="infra-seg-btn"
-                aria-pressed={apiKeyMode === 'env'}
-                disabled={locked}
-                onClick={() => setApiKeyMode('env')}
-              >
-                读取环境变量名
-              </button>
-            </div>
-          </div>
-
-          {apiKeyMode === 'key' ? (
-            <input
-              id="provider-api-key"
-              type="password"
-              className="infra-input infra-input--mono"
-              value={apiKey}
-              disabled={locked}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={
-                initialConfig?.has_api_key
-                  ? '已配置密钥（留空保持不变）'
-                  : '粘贴 API Key（仅提交给本机服务保存）'
-              }
-              autoComplete="off"
-            />
-          ) : (
-            <input
-              id="provider-api-key-env"
-              type="text"
-              className="infra-input infra-input--mono"
-              value={apiKeyEnv}
-              disabled={locked}
-              onChange={(e) => setApiKeyEnv(e.target.value)}
-              placeholder="例如 OPENAI_API_KEY 或 DEEPSEEK_API_KEY"
-            />
-          )}
+          <label htmlFor="provider-api-key" className="infra-label">
+            API Key
+          </label>
+          <input
+            id="provider-api-key"
+            type="password"
+            className="infra-input infra-input--mono"
+            value={apiKey}
+            disabled={locked}
+            onChange={(e) => setApiKey(e.target.value)}
+            placeholder={
+              initialConfig?.has_api_key
+                ? '已配置密钥（留空保持不变）'
+                : '粘贴 API Key（仅提交给本机服务保存）'
+            }
+            autoComplete="off"
+          />
         </div>
       )}
 
@@ -428,22 +348,6 @@ export function ProviderConfigForm({
 
       <div className="provider-form-grid">
         <div className="infra-field">
-          <label htmlFor="provider-context-window" className="infra-label">
-            上下文窗口（tokens）
-          </label>
-          <input
-            id="provider-context-window"
-            type="number"
-            min={1024}
-            className="infra-input infra-input--mono"
-            value={contextWindowTokens}
-            disabled={locked}
-            onChange={(e) => setContextWindowTokens(e.target.value)}
-            placeholder="留空自动推断（>= 1024）"
-          />
-        </div>
-
-        <div className="infra-field">
           <label htmlFor="provider-max-tokens" className="infra-label">
             最大输出长度（tokens）
           </label>
@@ -455,24 +359,6 @@ export function ProviderConfigForm({
             value={maxTokens}
             disabled={locked}
             onChange={(e) => setMaxTokens(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div className="provider-form-grid">
-        <div className="infra-field">
-          <label htmlFor="provider-compact-pct" className="infra-label">
-            自动压缩阈值（%）
-          </label>
-          <input
-            id="provider-compact-pct"
-            type="number"
-            min={10}
-            max={95}
-            className="infra-input infra-input--mono"
-            value={autoCompactPercent}
-            disabled={locked}
-            onChange={(e) => setAutoCompactPercent(e.target.value)}
           />
         </div>
 
@@ -494,6 +380,23 @@ export function ProviderConfigForm({
           )}
         </div>
       </div>
+
+      {provider === 'anthropic-messages' && (
+        <div className="infra-field">
+          <label htmlFor="provider-anthropic-version" className="infra-label">
+            Anthropic Version（可选）
+          </label>
+          <input
+            id="provider-anthropic-version"
+            type="text"
+            className="infra-input infra-input--mono"
+            value={anthropicVersion}
+            disabled={locked}
+            onChange={(e) => setAnthropicVersion(e.target.value)}
+            placeholder="留空使用默认版本（例如 2023-06-01）"
+          />
+        </div>
+      )}
 
       {saveError && (
         <div className="infra-banner infra-banner--error" role="alert">

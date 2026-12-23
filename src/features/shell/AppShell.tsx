@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, ArchiveRestore, FileCheck2, PanelLeftOpen, Settings2, X } from 'lucide-react';
+import { AlertTriangle, Archive, FileCheck2, PanelLeftOpen, Settings2, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { getBrandingConfig } from '../../config/branding';
 import { getPolicyConfig } from '../../config/policy';
@@ -71,29 +71,15 @@ export function AppShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsEditProfileId, setSettingsEditProfileId] = useState<string | null>(null);
   const [catalogRefreshNonce, setCatalogRefreshNonce] = useState(0);
-  const [composerPrefill, setComposerPrefill] = useState<{
-    text: string;
-    requestId: number;
-  } | null>(null);
-  const prefillSeqRef = useRef(0);
 
   const openProviderSettings = (editProfileId?: string) => {
     setSettingsEditProfileId(editProfileId ?? null);
     setSettingsOpen(true);
   };
 
-  const handleRefreshPluginsAndCatalog = async () => {
+  const handleRefreshCatalog = async () => {
     await Promise.allSettled([ws.refreshWorkspaceStatus(), ws.refreshSourceFiles()]);
     setCatalogRefreshNonce((n) => n + 1);
-  };
-
-  const handleStartPluginAuthoring = (draftPrompt: string) => {
-    setPluginsOpen(false);
-    prefillSeqRef.current += 1;
-    setComposerPrefill({
-      text: draftPrompt,
-      requestId: prefillSeqRef.current,
-    });
   };
 
   const observationAttachments = useMemo<ObservationAttachmentItem[]>(() => {
@@ -283,9 +269,6 @@ export function AppShell() {
           void ws.selectCase(caseId);
         }}
         onCreateCase={ws.createNewCase}
-        onRenameCase={ws.renameCase}
-        onArchiveCase={ws.setCaseArchived}
-        onDeleteCase={ws.removeUnsealedCase}
         onSelectSession={(sid, scope) => {
           if (!scope) {
             setDrawerOpen(false);
@@ -398,20 +381,6 @@ export function AppShell() {
                     />
                     <span>该病例已归档（只读模式，可查阅时间线与导出）</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void ws.setCaseArchived(ws.activeCaseId!, false)}
-                    className="inline-flex shrink-0 items-center gap-1 px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-border)]"
-                    style={{
-                      backgroundColor: 'var(--bg-elevated)',
-                      border: '1px solid var(--border-hairline)',
-                      borderRadius: 'var(--radius-sm)',
-                      color: 'var(--ink-primary)',
-                    }}
-                  >
-                    <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
-                    取消归档以继续接诊
-                  </button>
                 </div>
               )}
 
@@ -605,8 +574,9 @@ export function AppShell() {
             onOpenModelSettings={openProviderSettings}
             disabledReadOnly={ws.isReadOnlyNoKey}
             disabledArchived={isActiveCaseArchived}
-            prefillRequest={composerPrefill}
             catalogRefreshNonce={catalogRefreshNonce}
+            onOpenSourcesMounts={() => setSourcesMountsOpen(true)}
+            onSourceMounted={() => void handleRefreshCatalog()}
             onEnsureWorkBranch={ws.ensureWorkBranchForSend}
             onSessionRegistered={ws.registerSessionId}
           />
@@ -667,19 +637,16 @@ export function AppShell() {
         locked={policy.lockSourceMounts}
         onPickDirectory={ws.isDesktop ? () => pickDirectory('选择只读临床资料目录') : undefined}
         onMountsChanged={async () => {
-          await handleRefreshPluginsAndCatalog();
+          await handleRefreshCatalog();
         }}
         onClose={() => setSourcesMountsOpen(false)}
       />
 
       <PluginsModal
         open={pluginsOpen}
-        baseUrl={ws.baseUrl}
         plugins={ws.workspaceStatus?.plugins ?? []}
         diagnostics={ws.workspaceStatus?.plugin_diagnostics ?? []}
-        onRefresh={() => void handleRefreshPluginsAndCatalog()}
-        onPluginsChanged={handleRefreshPluginsAndCatalog}
-        onStartPluginAuthoring={handleStartPluginAuthoring}
+        onRefresh={() => void handleRefreshCatalog()}
         onClose={() => setPluginsOpen(false)}
       />
 
@@ -689,13 +656,15 @@ export function AppShell() {
         providerConfig={ws.providerConfig}
         providerProfiles={ws.providerProfiles}
         activeProfileId={ws.activeProfileId}
-        compactProfileId={ws.compactProfileId}
         initialEditProfileId={settingsEditProfileId}
         onClearInitialEditProfile={() => setSettingsEditProfileId(null)}
         onSwitchProfile={ws.switchProviderProfile}
         caseId={ws.activeCaseId}
         branch={ws.activeBranch}
         sessionId={activeThread.sessionId}
+        mcpEnabled={ws.workspaceStatus?.mcp_enabled}
+        mcpToolCount={ws.workspaceStatus?.mcp_tool_count}
+        mcpWarnings={ws.workspaceStatus?.mcp_warnings ?? []}
         mcpServers={ws.workspaceStatus?.mcp_servers ?? []}
         mcpDiagnostics={mcpDiagnostics}
         isDesktop={ws.isDesktop}
