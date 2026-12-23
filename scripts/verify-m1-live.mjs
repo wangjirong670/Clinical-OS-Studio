@@ -576,7 +576,7 @@ async function run() {
     assert.equal(compactRes.ok, true);
     assert.equal(typeof compactRes.compacted, 'boolean');
 
-    // Attachments & 3-step folder upload via real transport
+    // Observation attachments (single image) + read-only directory mount via real transport
     const tinyPng = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
     const attUpload = await attachments.uploadAttachment(tinyPng, 'xray.png', 'image/png', baseUrl);
     assert.equal(attUpload.filename, 'xray.png');
@@ -588,27 +588,18 @@ async function run() {
     const readBuf = new Uint8Array(await attRead.arrayBuffer());
     assert.equal(Buffer.compare(Buffer.from(readBuf), Buffer.from(tinyPng)), 0);
 
-    let folderDetail = 'folder=skipped(405)';
-    try {
-      const folderCreate = await attachments.createAttachmentFolder('labs', baseUrl);
-      const folderFile = await attachments.uploadFolderFile(
-        folderCreate.id,
-        'sub/lab.txt',
-        new TextEncoder().encode('WBC 6.4'),
-        'text/plain',
-        baseUrl,
-      );
-      assert.equal(folderFile.rel_path, 'sub/lab.txt');
-
-      const folderFinal = await attachments.finalizeAttachmentFolder(folderCreate.id, baseUrl);
-      assert.equal(folderFinal.kind, 'folder');
-      assert.equal(folderFinal.file_count, 1);
-      folderDetail = 'folder=PASS';
-    } catch (err) {
-      if (!(err?.name === 'ApiError' && err.status === 405)) {
-        throw err;
-      }
-    }
+    const labsDir = path.join(tmpRoot, 'labs-mount');
+    fs.mkdirSync(labsDir, { recursive: true });
+    fs.writeFileSync(path.join(labsDir, 'lab.txt'), 'WBC 6.4\n', 'utf8');
+    const mounted = await sources.addSourceMount({ path: labsDir }, baseUrl);
+    assert.ok(mounted.mount?.alias, 'Expected alias from POST /api/sources/mounts');
+    const listedAfterMount = await sources.listSources(baseUrl);
+    const mountedRel = `source:${mounted.mount.alias}/lab.txt`;
+    assert.ok(
+      listedAfterMount.files.some((f) => f.rel_path === mountedRel),
+      `Expected mounted file ${mountedRel} in /api/sources`,
+    );
+    const folderDetail = `mount=${mountedRel}`;
 
     summary.push({
       check: 'SSE/Reducer/Restore/Compact/Attachments',
