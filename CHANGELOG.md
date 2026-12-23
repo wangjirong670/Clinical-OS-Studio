@@ -4,6 +4,33 @@ All notable changes to **Clinical-OS Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-23
+
+> **Strict `Clinical-OS v1.2.0` (`LuoYin v0.1.2`) Alignment, Control-Plane Slimdown & Native Drag-to-Mount Temp Capsules**: Cuts ~4,100 lines of retired control-plane CRUD UI, aligns every frontend control 1:1 with real `LuoYin v0.1.2` syscalls, introduces Tauri native folder drag-to-mount ephemeral capsules with TOCTOU-safe automatic cleanup, and pins the core downloader to `Clinical-OS v1.2.0`.
+
+### Added
+- **Native Drag-to-Mount Ephemeral Folder Capsules (`src-tauri/src/lib.rs`, `src/desktop/bridge.ts`, `Composer.tsx`, `AttachmentStrip.tsx`, `src/state/tempMounts.ts`)**:
+  - Enabled Tauri native drag-drop path inspection (`dragDropEnabled: true` + pure `std::fs` `inspect_dropped_path`, keeping Rust non-test LOC at `329/420`).
+  - Dragging a local directory (or selecting via **+ → Mount Folder**) mounts it read-only via `POST /api/sources/mounts` (`session-tmp-*` alias) as a compact capsule above the composer without polluting draft text; dragging files continues uploading single observation attachments via `POST /api/attachments`.
+  - Ephemeral capsules clear immediately on send (rendering as a read-only directory tag on the sent message) while remaining mounted underneath to protect `MainGate` TOCTOU green-light verification until merge, case/session switch, reset, window close, or startup orphan cleanup.
+- **Bidirectional Mount Sync & Partitioned Knowledge Base (`SourcesMountsModal.tsx`, `SourceObservationPanel.tsx`, `useWorkspaceController.ts`)**:
+  - Separated persistent knowledge-base mounts from ephemeral session mounts and wired single-source-of-truth mount sync so removing a mount anywhere immediately removes its capsule and status notice.
+
+### Changed
+- **Slimmed MCP, Plugins, Provider & Sidebar Surfaces to Real `LuoYin v0.1.2` APIs**:
+  - Simplified `McpModal.tsx` to read-only status + `POST /api/mcp/reload` and `PluginsModal.tsx` to read-only `/api/workspace/status` inspection (removing retired `/api/mcp/servers*` and `/api/plugins*` CRUD forms).
+  - Removed retired `PATCH/DELETE /api/ledgers/{id}` sidebar controls, `PUT /api/provider/compact-profile`, and silent no-op provider fields (`api_key_env`, `context_window_tokens`, `clear_reasoning_effort`).
+  - Preserved pure-frontend one-click HIS clinical summary copy, client-side cumulative `ContextRing` telemetry, paper theme polish, and `CustomSelect`.
+- **Pinned Desktop Core Download to `Clinical-OS v1.2.0`** (`src-tauri/src/backend.rs`, `src/desktop/bridge.ts`).
+- **Governance Charter (`AGENTS.md`)**: Codified the five systems engineering iron laws and UI client boundary.
+
+### Verification Baseline
+- `npm run check:redlines` (Rust non-test LOC: `329/420`)
+- `cargo test --manifest-path src-tauri/Cargo.toml` (all passing)
+- `npm run typecheck` & `npm run build` (0 errors)
+- `npm test` (**18 test files / 168 tests passing**)
+- Live M1 (6/6) & M2 (10/10) E2E against real `Clinical-OS v1.2.0` binary
+
 ## [0.2.1] - 2026-12-22
 
 > **`Clinical-OS v1.1.0` (`LuoYin v0.1.3`) Alignment & Daily Clinical Productivity**: Pins the desktop auto-downloader to `Clinical-OS v1.1.0` (with `clinical_formulas` BMI/BSA/CrCl/eGFR evaluator and `LuoYin v0.1.3`), and adds one-click HIS summary copy, session-wide Prompt Cache telemetry, and independent compaction helper model selection.
