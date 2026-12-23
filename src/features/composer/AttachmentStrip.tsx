@@ -1,4 +1,4 @@
-import { AlertCircle, FileText, Folder, Image as ImageIcon, Loader2, RotateCw, X } from 'lucide-react';
+import { AlertCircle, FileText, Image as ImageIcon, Loader2, RotateCw, X } from 'lucide-react';
 import type { PendingAttachment } from '../../state/types';
 import { getAttachmentUrl } from '../../transport/attachments';
 
@@ -61,12 +61,6 @@ export function AttachmentStrip({
                 <AlertCircle
                   className="h-3.5 w-3.5 shrink-0"
                   style={{ color: 'var(--color-fail)' }}
-                  aria-hidden="true"
-                />
-              ) : item.kind === 'folder' ? (
-                <Folder
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--ink-secondary)' }}
                   aria-hidden="true"
                 />
               ) : item.kind === 'image' ? (

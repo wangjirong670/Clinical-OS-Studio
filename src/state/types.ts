@@ -128,7 +128,7 @@ export type ThreadMessage =
 
 export interface PendingAttachment {
   localId: string;
-  kind: 'file' | 'image' | 'folder';
+  kind: 'file' | 'image';
   filename: string;
   status: 'uploading' | 'ready' | 'error';
   pointer?: AttachmentPointer;

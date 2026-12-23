@@ -1,7 +1,7 @@
 import {
   ArrowUp,
   Check,
-  FolderUp,
+  FolderPlus,
   Paperclip,
   Plus,
   RotateCcw,
@@ -22,7 +22,9 @@ import { ContextRing } from '../../components/ContextRing';
 import { ReasoningEffortCapsule } from '../../components/ReasoningEffortCapsule';
 import { aggregateSessionUsage } from '../../state/usage';
 import { getPolicyConfig, type ComposerSkillChip } from '../../config/policy';
+import { isTauriDesktop, pickDirectory } from '../../desktop/bridge';
 import { useActiveThread } from '../../state/store';
+import { addSourceMount } from '../../transport/sources';
 import type {
   BranchInfo,
   ProviderKind,
@@ -60,6 +62,8 @@ export interface ComposerProps {
   disabledArchived?: boolean;
   prefillRequest?: { text: string; requestId: number } | null;
   catalogRefreshNonce?: number;
+  onOpenSourcesMounts?: () => void;
+  onSourceMounted?: () => void;
   onEnsureWorkBranch: (
     caseId: string,
   ) => Promise<{ branch: BranchInfo; threadKey: string }>;
@@ -127,41 +131,6 @@ function readFileEntry(entry: WebkitEntryLike): Promise<File> {
   });
 }
 
-async function readDirectoryFilesRecursive(
-  dirEntry: WebkitEntryLike,
-  prefix = '',
-): Promise<Array<{ relPath: string; file: Blob; contentType?: string }>> {
-  if (!dirEntry.createReader) return [];
-  const reader = dirEntry.createReader();
-  const collected: Array<{ relPath: string; file: Blob; contentType?: string }> = [];
-
-  const readBatch = (): Promise<WebkitEntryLike[]> =>
-    new Promise((resolve, reject) => {
-      reader.readEntries(resolve, reject);
-    });
-
-  while (true) {
-    const batch = await readBatch();
-    if (batch.length === 0) break;
-    for (const child of batch) {
-      const childRel = prefix ? `${prefix}/${child.name}` : child.name;
-      if (child.isFile) {
-        const file = await readFileEntry(child);
-        collected.push({
-          relPath: childRel,
-          file,
-          contentType: file.type || undefined,
-        });
-      } else if (child.isDirectory) {
-        const nested = await readDirectoryFilesRecursive(child, childRel);
-        collected.push(...nested);
-      }
-    }
-  }
-
-  return collected;
-}
-
 const COMPOSER_PROVIDER_LABELS: Record<ProviderKind, string> = {
   'openai-chat': 'OpenAI 兼容',
   'openai-responses': 'Responses',
@@ -194,11 +163,14 @@ export function Composer({
   disabledArchived = false,
   prefillRequest = null,
   catalogRefreshNonce = 0,
+  onOpenSourcesMounts,
+  onSourceMounted,
   onEnsureWorkBranch,
   onSessionRegistered,
 }: ComposerProps) {
   const isInputLocked = disabledReadOnly || disabledArchived;
   const [effortOverride, setEffortOverride] = useState<ReasoningEffort | null>(null);
+  const [localCatalogNonce, setLocalCatalogNonce] = useState(0);
   const isAnthropic = provider === 'anthropic-messages';
   const activeThread = useActiveThread();
   const composer = useComposerController({
@@ -218,13 +190,12 @@ export function Composer({
     activeCaseId,
     activeBranch,
     branchHead: composer.branchHead,
-    refreshNonce: catalogRefreshNonce,
+    refreshNonce: catalogRefreshNonce + localCatalogNonce,
   });
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lastPrefillIdRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const effortMenuRef = useRef<HTMLDivElement>(null);
@@ -509,28 +480,42 @@ export function Composer({
     e.target.value = '';
   };
 
-  const handleFolderInputChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files ? Array.from(e.target.files) : [];
-    if (files.length === 0) {
-      e.target.value = '';
+  const handleMountFolderClick = async () => {
+    setAttachMenuOpen(false);
+    setDropError(null);
+    if (!isTauriDesktop()) {
+      onOpenSourcesMounts?.();
       return;
     }
-
-    const firstRel = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
-    const folderName = firstRel.includes('/') ? firstRel.split('/')[0]! : 'folder';
-    const mapped = files.map((file) => {
-      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-      const trimmedRel =
-        rel.startsWith(`${folderName}/`) ? rel.slice(folderName.length + 1) : rel;
-      return {
-        relPath: trimmedRel || file.name,
-        file,
-        contentType: file.type || undefined,
-      };
-    });
-
-    attachments.enqueueFolderFiles(folderName, mapped);
-    e.target.value = '';
+    try {
+      const selectedPath = await pickDirectory('选择要只读挂载的资料文件夹');
+      if (!selectedPath) return;
+      const res = await addSourceMount({ path: selectedPath }, baseUrl);
+      const token = `@source:${res.mount.alias}/`;
+      const existing = composer.draft;
+      const sep = existing.length > 0 && !/\s$/.test(existing) ? ' ' : '';
+      const nextDraft = `${existing}${sep}${token}`;
+      composer.setDraft(nextDraft);
+      setCursorPos(nextDraft.length);
+      setLocalCatalogNonce((n) => n + 1);
+      onSourceMounted?.();
+      setModelSwitchNotice(`已只读挂载资料目录「${res.mount.alias}」，已插入 ${token}`);
+      queueMicrotask(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          if (typeof el.setSelectionRange === 'function') {
+            el.setSelectionRange(nextDraft.length, nextDraft.length);
+          }
+        }
+      });
+    } catch (err) {
+      setDropError(
+        err instanceof Error && err.message
+          ? `挂载资料文件夹失败：${err.message}`
+          : '挂载资料文件夹失败，请检查目录路径与权限',
+      );
+    }
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -634,19 +619,21 @@ export function Composer({
       }
 
       let enqueued = 0;
+      let sawDirectory = false;
       if (entries.length > 0) {
         for (const entry of entries) {
           if (entry.isDirectory) {
-            const folderFiles = await readDirectoryFilesRecursive(entry);
-            attachments.enqueueFolderFiles(entry.name, folderFiles);
-            enqueued += 1;
+            sawDirectory = true;
           } else if (entry.isFile) {
             const file = await readFileEntry(entry);
             attachments.enqueueSingleFile(file, file.name);
             enqueued += 1;
           }
         }
-        if (enqueued > 0) {
+        if (sawDirectory) {
+          setDropError('文件夹请通过「+ → 挂载文件夹」以只读真源方式挂载');
+        }
+        if (enqueued > 0 || sawDirectory) {
           return;
         }
       }
@@ -908,7 +895,7 @@ export function Composer({
           }}
         />
 
-        {/* Hidden native file & folder pickers */}
+        {/* Hidden native file picker */}
         <input
           ref={fileInputRef}
           type="file"
@@ -916,15 +903,6 @@ export function Composer({
           aria-label="上传文件或图片"
           onChange={handleFileInputChange}
           className="hidden"
-        />
-        <input
-          ref={folderInputRef}
-          type="file"
-          multiple
-          aria-label="上传文件夹"
-          onChange={handleFolderInputChange}
-          className="hidden"
-          {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
         />
 
         <div className="mt-2 flex items-center justify-between gap-2 pt-1">
@@ -975,18 +953,15 @@ export function Composer({
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => {
-                      setAttachMenuOpen(false);
-                      folderInputRef.current?.click();
-                    }}
+                    onClick={() => void handleMountFolderClick()}
                     className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
                     style={{
                       color: 'var(--ink-primary)',
                       borderRadius: 'var(--radius-sm)',
                     }}
                   >
-                    <FolderUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>选择文件夹</span>
+                    <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>挂载文件夹（只读真源）</span>
                   </button>
                   <p
                     className="mt-1 px-2.5 py-1 text-[10px]"

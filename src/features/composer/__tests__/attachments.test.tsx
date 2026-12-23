@@ -205,8 +205,9 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
     expect(within(strip).getByText('仅作观察参考 · 非绿灯')).toBeInTheDocument();
   });
 
-  it('executes full 3-step folder upload (create -> upload files with rel_path -> finalize)', async () => {
-    const folderSteps: string[] = [];
+  it('mounts folder as read-only source in Tauri desktop, opens SourcesMountsModal in browser, and rejects directory drop with guidance', async () => {
+    const mountBodies: Array<Record<string, unknown>> = [];
+    const folderUploadHits: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
@@ -214,60 +215,100 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
       if (url.endsWith('/api/provider/config')) return jsonResponse(makeMockProviderConfig());
       if (url.endsWith('/api/ledgers')) return jsonResponse({ ok: true, ledgers: [] });
       if (url.endsWith('/api/sessions')) return jsonResponse({ ok: true, sessions: [] });
-
-      if (url.endsWith('/api/attachments/folders') && init?.method === 'POST') {
-        folderSteps.push(`create:${String(init.body)}`);
-        return jsonResponse({ id: 'dir-123', name: 'ct-series' });
+      if (url.endsWith('/api/sources')) return jsonResponse({ ok: true, configured: false, files: [] });
+      if (url.endsWith('/api/workspace/status')) return jsonResponse({ ok: true, plugins: [] });
+      if (url.includes('/api/attachments/folders')) {
+        folderUploadHits.push(url);
+        return jsonResponse({ ok: false, error: 'gone' }, 404);
       }
-      if (url.includes('/api/attachments/folders/dir-123/files?') && init?.method === 'POST') {
-        const relPath = new URL(url).searchParams.get('rel_path');
-        folderSteps.push(`file:${relPath}`);
+      if (url.endsWith('/api/sources/mounts') && init?.method === 'GET') {
         return jsonResponse({
-          folder_id: 'dir-123',
-          rel_path: relPath,
-          sha256: 'sha-f',
-          bytes: 5,
-          is_image: false,
+          ok: true,
+          mounts: { primary: null, saved_mounts: [], plugin_mounts: [] },
         });
       }
-      if (url.endsWith('/api/attachments/folders/dir-123/finalize') && init?.method === 'POST') {
-        folderSteps.push('finalize');
+      if (url.endsWith('/api/sources/mounts') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        mountBodies.push(body);
         return jsonResponse({
-          id: 'dir-123',
-          filename: 'dir-123',
-          mime_type: 'inode/directory',
-          sha256: 'sha-dir',
-          bytes: 10,
-          kind: 'folder',
-          file_count: 2,
+          ok: true,
+          mount: {
+            alias: 'guidelines',
+            available: true,
+            file_count: 3,
+            path: String(body.path),
+          },
+          mounts: {
+            primary: null,
+            saved_mounts: [
+              {
+                alias: 'guidelines',
+                available: true,
+                file_count: 3,
+                path: String(body.path),
+              },
+            ],
+            plugin_mounts: [],
+          },
         });
       }
-
       return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
     });
 
+    // 1) Browser mode -> clicking menu item opens SourcesMountsModal
+    const { unmount } = render(<App />);
+    const plusBtn = await screen.findByRole('button', { name: '添加观察附件' });
+    fireEvent.click(plusBtn);
+    fireEvent.click(screen.getByRole('menuitem', { name: '挂载文件夹（只读真源）' }));
+    expect(await screen.findByRole('dialog', { name: '知识库挂载' })).toBeInTheDocument();
+
+    // Dragging a directory shows guidance and never hits /api/attachments/folders
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    const textarea = screen.getByLabelText('消息输入框');
+    fireEvent.drop(textarea.parentElement!, {
+      dataTransfer: {
+        items: [
+          {
+            webkitGetAsEntry: () => ({
+              isFile: false,
+              isDirectory: true,
+              name: 'ct-series',
+            }),
+          },
+        ],
+        files: [],
+      },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '文件夹请通过「+ → 挂载文件夹」以只读真源方式挂载',
+    );
+    expect(folderUploadHits).toHaveLength(0);
+    unmount();
+
+    // 2) Tauri desktop mode -> calls pickDirectory -> POST /api/sources/mounts -> inserts @source:alias/
+    const bridge = await import('../../../desktop/bridge');
+    vi.spyOn(bridge, 'isTauriDesktop').mockReturnValue(true);
+    vi.spyOn(bridge, 'getManagedBackendStatus').mockResolvedValue({
+      managed: true,
+      url: 'http://127.0.0.1:3000',
+      pid: 1234,
+      bin_path: null,
+      error: null,
+    });
+    const pickSpy = vi.spyOn(bridge, 'pickDirectory').mockResolvedValue('D:\\clinical\\guidelines');
+
     render(<App />);
-    const folderInput = (await screen.findByLabelText('上传文件夹')) as HTMLInputElement;
-
-    const f1 = new File(['a'], '01.dcm', { type: 'application/dicom' });
-    Object.defineProperty(f1, 'webkitRelativePath', { value: 'ct-series/sub/01.dcm' });
-    const f2 = new File(['b'], '02.dcm', { type: 'application/dicom' });
-    Object.defineProperty(f2, 'webkitRelativePath', { value: 'ct-series/02.dcm' });
-
-    fireEvent.change(folderInput, { target: { files: [f1, f2] } });
+    const plusBtnDesktop = await screen.findByRole('button', { name: '添加观察附件' });
+    fireEvent.click(plusBtnDesktop);
+    fireEvent.click(screen.getByRole('menuitem', { name: '挂载文件夹（只读真源）' }));
 
     await waitFor(() => {
-      expect(folderSteps).toEqual([
-        'create:{"name":"ct-series"}',
-        'file:sub/01.dcm',
-        'file:02.dcm',
-        'finalize',
-      ]);
+      expect(pickSpy).toHaveBeenCalledWith('选择要只读挂载的资料文件夹');
+      expect(mountBodies).toEqual([{ path: 'D:\\clinical\\guidelines' }]);
     });
-
-    const strip = await screen.findByLabelText('待发送观察附件');
-    expect(within(strip).getByText('ct-series')).toBeInTheDocument();
-    expect(within(strip).getByText('仅作观察参考 · 非绿灯')).toBeInTheDocument();
+    expect(await screen.findByLabelText('消息输入框')).toHaveValue('@source:guidelines/');
+    expect(await screen.findByRole('status')).toHaveTextContent('已只读挂载资料目录「guidelines」');
+    expect(folderUploadHits).toHaveLength(0);
   });
 
   it('blocks zombie send when upload fails, allows single-item retry or clean removal', async () => {

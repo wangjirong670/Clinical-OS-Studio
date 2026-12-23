@@ -1,18 +1,14 @@
 import { useCallback, useRef } from 'react';
 import { useActiveThread, useAppDispatch } from '../../state/store';
 import type { PendingAttachment } from '../../state/types';
-import type { AttachmentPointer } from '../../transport/types';
-import {
-  createAttachmentFolder,
-  finalizeAttachmentFolder,
-  getAttachmentUrl,
-  uploadAttachment,
-  uploadFolderFile,
-} from '../../transport/attachments';
+import { uploadAttachment } from '../../transport/attachments';
 
-export type RetrySource =
-  | { kind: 'single'; file: Blob; filename: string; contentType?: string }
-  | { kind: 'folder'; folderName: string; files: Array<{ relPath: string; file: Blob; contentType?: string }> };
+export type RetrySource = {
+  kind: 'single';
+  file: Blob;
+  filename: string;
+  contentType?: string;
+};
 
 let attachSeq = 0;
 function nextLocalAttachmentId(): string {
@@ -81,65 +77,6 @@ export function useAttachmentManager(baseUrl: string) {
     [baseUrl, dispatch],
   );
 
-  const runFolderUpload = useCallback(
-    async (
-      threadKey: string,
-      localId: string,
-      folderName: string,
-      files: Array<{ relPath: string; file: Blob; contentType?: string }>,
-    ) => {
-      try {
-        if (files.length === 0) {
-          throw new Error('文件夹内没有可上传的文件');
-        }
-        const created = await createAttachmentFolder(folderName, baseUrl);
-        for (const item of files) {
-          await uploadFolderFile(
-            created.id,
-            item.relPath,
-            item.file,
-            item.contentType,
-            baseUrl,
-          );
-        }
-        const finalized = await finalizeAttachmentFolder(created.id, baseUrl);
-        const pointer: AttachmentPointer = {
-          id: finalized.id,
-          filename: folderName,
-          mime_type: finalized.mime_type,
-          sha256: finalized.sha256,
-          bytes: finalized.bytes,
-          kind: 'folder',
-          url: getAttachmentUrl(finalized.id, baseUrl),
-        };
-        retrySourcesRef.current.delete(localId);
-        dispatch({
-          type: 'UPDATE_PENDING_ATTACHMENT',
-          threadKey,
-          localId,
-          patch: {
-            status: 'ready',
-            kind: 'folder',
-            filename: folderName,
-            pointer,
-            error: undefined,
-          },
-        });
-      } catch (err) {
-        dispatch({
-          type: 'UPDATE_PENDING_ATTACHMENT',
-          threadKey,
-          localId,
-          patch: {
-            status: 'error',
-            error: err instanceof Error ? err.message : '文件夹上传失败',
-          },
-        });
-      }
-    },
-    [baseUrl, dispatch],
-  );
-
   const enqueueSingleFile = useCallback(
     (file: Blob, explicitName?: string) => {
       const fileObj = file as File;
@@ -177,39 +114,6 @@ export function useAttachmentManager(baseUrl: string) {
     [activeThread.key, dispatch, runSingleUpload],
   );
 
-  const enqueueFolderFiles = useCallback(
-    (
-      folderName: string,
-      files: Array<{ relPath: string; file: Blob; contentType?: string }>,
-    ) => {
-      const cleanName = folderName.trim() || 'folder';
-      const localId = nextLocalAttachmentId();
-      const threadKey = activeThread.key;
-
-      retrySourcesRef.current.set(localId, {
-        kind: 'folder',
-        folderName: cleanName,
-        files,
-      });
-
-      const pending: PendingAttachment = {
-        localId,
-        kind: 'folder',
-        filename: cleanName,
-        status: 'uploading',
-      };
-
-      dispatch({
-        type: 'ADD_PENDING_ATTACHMENT',
-        threadKey,
-        attachment: pending,
-      });
-
-      void runFolderUpload(threadKey, localId, cleanName, files);
-    },
-    [activeThread.key, dispatch, runFolderUpload],
-  );
-
   const retryAttachment = useCallback(
     (localId: string) => {
       const source = retrySourcesRef.current.get(localId);
@@ -223,19 +127,15 @@ export function useAttachmentManager(baseUrl: string) {
         patch: { status: 'uploading', error: undefined },
       });
 
-      if (source.kind === 'single') {
-        void runSingleUpload(
-          threadKey,
-          localId,
-          source.file,
-          source.filename,
-          source.contentType,
-        );
-      } else {
-        void runFolderUpload(threadKey, localId, source.folderName, source.files);
-      }
+      void runSingleUpload(
+        threadKey,
+        localId,
+        source.file,
+        source.filename,
+        source.contentType,
+      );
     },
-    [activeThread.key, dispatch, runFolderUpload, runSingleUpload],
+    [activeThread.key, dispatch, runSingleUpload],
   );
 
   const removeAttachment = useCallback(
@@ -253,7 +153,6 @@ export function useAttachmentManager(baseUrl: string) {
   return {
     pendingAttachments: activeThread.pendingAttachments,
     enqueueSingleFile,
-    enqueueFolderFiles,
     retryAttachment,
     removeAttachment,
   };
