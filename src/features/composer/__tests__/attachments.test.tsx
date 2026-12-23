@@ -249,6 +249,14 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
           },
         });
       }
+      if (url.includes('/api/sources/mounts/') && init?.method === 'DELETE') {
+        const alias = decodeURIComponent(url.split('/api/sources/mounts/')[1] || '');
+        savedMounts = savedMounts.filter((m) => m.alias !== alias);
+        return jsonResponse({
+          ok: true,
+          mounts: { primary: null, saved_mounts: savedMounts, plugin_mounts: [] },
+        });
+      }
       return jsonResponse({ ok: false, error: `Unexpected ${url}` }, 404);
     });
 
@@ -311,6 +319,13 @@ describe('S9 Observation Attachments (single file, paste, folder, failure hygien
     expect(within(strip).getByText('临时')).toBeInTheDocument();
     expect(await screen.findByRole('status')).toHaveTextContent('已挂载临时只读文件夹「guidelines」');
     expect(folderUploadHits).toHaveLength(0);
+
+    // Clicking × on the temp capsule clears both the capsule and the mount notice immediately
+    fireEvent.click(within(strip).getByRole('button', { name: '移除临时目录 guidelines' }));
+    await waitFor(() => {
+      expect(screen.queryByLabelText('待发送观察附件')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
   });
 
   it('blocks zombie send when upload fails, allows single-item retry or clean removal', async () => {

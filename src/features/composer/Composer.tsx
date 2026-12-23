@@ -509,6 +509,9 @@ export function Composer({
   };
 
   const handleRemoveTempMount = async (alias: string) => {
+    setModelSwitchNotice((prev) =>
+      prev && prev.startsWith('已挂载临时只读文件夹') ? null : prev,
+    );
     dispatch({
       type: 'REMOVE_PENDING_TEMP_MOUNT',
       threadKey: activeThread.key,
@@ -522,6 +525,14 @@ export function Composer({
     setLocalCatalogNonce((n) => n + 1);
     onSourceMounted?.();
   };
+
+  useEffect(() => {
+    if (activeThread.pendingTempMounts.length === 0) {
+      setModelSwitchNotice((prev) =>
+        prev && prev.startsWith('已挂载临时只读文件夹') ? null : prev,
+      );
+    }
+  }, [activeThread.pendingTempMounts.length]);
 
   const nativeDropCallbacksRef = useRef({
     isInputLocked,
