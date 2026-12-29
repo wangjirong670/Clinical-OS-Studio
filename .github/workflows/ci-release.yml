@@ -152,7 +152,7 @@ jobs:
           fi
 
       - name: Upload desktop bundle artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: clinical-os-studio-${{ runner.os }}
           path: |
