@@ -141,4 +141,5 @@ Copyright (C) 2026 **wangjirong670**.
 
 - **Clinical-OS Studio (`Apache-2.0` + `NOTICE`)**: Licensed under the **Apache License, Version 2.0** ([`LICENSE`](LICENSE)). All derivative works and white-label redistributions **must retain the attribution and separation notices in [`NOTICE`](NOTICE)** per Section 4(d) of Apache-2.0.
 - **Core Runtime Separation (`AGPL-3.0-only`)**: Downloading, running, modifying, or hosting the separate [`Clinical-OS`](https://github.com/wangjirong670/Clinical-OS) core binary (`clinical-os`) is governed independently by **`AGPL-3.0-only`** or a commercial license from `wangjirong670`.
+- **Commercial Licensing & Enterprise White-Labeling**: For closed-source core runtime commercial licenses, enterprise deployment, or collaboration inquiries, contact [`wangjirong670@gmail.com`](mailto:wangjirong670@gmail.com).
 - **Trademarks**: "Clinical-OS" and "Clinical-OS Studio" are product names of `wangjirong670`; Apache-2.0 does not grant trademark endorsement rights.

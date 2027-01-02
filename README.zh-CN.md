@@ -141,4 +141,5 @@ Copyright (C) 2026 **wangjirong670**。
 
 - **本仓库（Clinical-OS Studio）**：采用 **Apache License 2.0**（见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)）开源。允许基于内置三层白标底座二开定制，**所有二次分发或衍生作品必须依照 Apache-2.0 第 4(d) 条保留 [`NOTICE`](NOTICE) 中的原作者署名与协议隔离声明**。
 - **核心运行时协议隔离**：独立下载、运行、修改或以网络服务部署 [`Clinical-OS`](https://github.com/wangjirong670/Clinical-OS) 核心二进制（`clinical-os`）均受 **`AGPL-3.0-only`**（或来自 `wangjirong670` 的商业授权）约束。
+- **商业授权与企业白标合作**：如需核心运行时闭源商业双许可、企业部署支持或白标合作，请直接联系 [`wangjirong670@gmail.com`](mailto:wangjirong670@gmail.com)。
 - **商标边界**：「Clinical-OS」与「Clinical-OS Studio」为 `wangjirong670` 的产品名称，Apache-2.0 不授予商标背书许可。
